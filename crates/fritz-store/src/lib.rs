@@ -1,3 +1,4 @@
+pub mod app_monitor;
 pub mod history;
 
 use std::fs;
@@ -6,6 +7,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use app_monitor::{
+    normalize_exe_key, AppChangeEvent, AppFingerprint, AppFingerprintInput, AppUsageBucketPoint,
+    AppUsageEntry, AppUsageResponse,
+};
 pub use history::{
     DevicePresence, DslHistoryPoint, HistoryPoint, HistoryRange, HistoryResponse, HostSnapshot,
     SmartHomeHistoryPoint, SmartHomeSampleInput, ThroughputStore, VolumeHistoryResponse,

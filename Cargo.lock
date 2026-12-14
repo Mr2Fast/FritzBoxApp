@@ -1260,11 +1260,13 @@ dependencies = [
  "base64 0.22.1",
  "fritz-api",
  "fritz-store",
+ "hex",
  "keyring",
  "qrcode",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -1272,6 +1274,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -7,22 +7,33 @@ import {
   isTauriRuntime,
   setWebToken,
 } from "./api/backend";
+import { useAppMonitorStore } from "./stores/appMonitor";
 import { useConnectionStore } from "./stores/connection";
 import { useFritzStore } from "./stores/fritz";
 import { useTelephonyStore } from "./stores/telephony";
 import { useThemeStore, type ThemePreference } from "./stores/theme";
 import OverviewView from "./views/OverviewView.vue";
 import InternetView from "./views/InternetView.vue";
+import AppMonitorView from "./views/AppMonitorView.vue";
 import HostsView from "./views/HostsView.vue";
 import SmartHomeView from "./views/SmartHomeView.vue";
 import TelephonyView from "./views/TelephonyView.vue";
 import SystemView from "./views/SystemView.vue";
 import ConnectionView from "./views/ConnectionView.vue";
 
-type NavKey = "overview" | "internet" | "hosts" | "smarthome" | "telephony" | "system" | "connection";
+type NavKey =
+  | "overview"
+  | "internet"
+  | "apps"
+  | "hosts"
+  | "smarthome"
+  | "telephony"
+  | "system"
+  | "connection";
 
 const isDesktop = isTauriRuntime();
 const activeView = ref<NavKey>("overview");
+const appMonitor = useAppMonitorStore();
 const connection = useConnectionStore();
 const fritz = useFritzStore();
 const telephony = useTelephonyStore();
@@ -39,6 +50,7 @@ const hasWebToken = ref(!isDesktop && Boolean(getWebToken()));
 const allNavItems: { key: NavKey; label: string }[] = [
   { key: "overview", label: "Übersicht" },
   { key: "internet", label: "Internet" },
+  { key: "apps", label: "Anwendungen" },
   { key: "hosts", label: "Heimnetz" },
   { key: "smarthome", label: "Smart Home" },
   { key: "telephony", label: "Telefonie" },
@@ -47,7 +59,9 @@ const allNavItems: { key: NavKey; label: string }[] = [
 ];
 
 const navItems = computed(() =>
-  isDesktop ? allNavItems : allNavItems.filter((item) => item.key !== "connection")
+  isDesktop
+    ? allNavItems
+    : allNavItems.filter((item) => item.key !== "connection" && item.key !== "apps")
 );
 
 const themeOptions: { value: ThemePreference; label: string }[] = [
@@ -115,6 +129,7 @@ function logoutWeb() {
 onMounted(async () => {
   theme.init();
   if (isDesktop) {
+    appMonitor.startListeners();
     await connection.loadSettings();
     if (!connection.hasStoredPassword) {
       activeView.value = "connection";
@@ -204,7 +219,13 @@ function openConnection() {
           >
             <span>{{ item.label }}</span>
             <span
-              v-if="item.key === 'hosts' && fritz.hosts.length > 0"
+              v-if="item.key === 'apps' && appMonitor.unacknowledgedCount > 0"
+              class="status-tag warn tabular"
+            >
+              {{ appMonitor.unacknowledgedCount }}
+            </span>
+            <span
+              v-else-if="item.key === 'hosts' && fritz.hosts.length > 0"
               class="status-tag neutral tabular"
             >
               {{ fritz.activeHostCount }}
@@ -261,6 +282,7 @@ function openConnection() {
     <main class="content">
       <OverviewView v-if="activeView === 'overview'" @navigate="(t) => (activeView = t)" />
       <InternetView v-else-if="activeView === 'internet'" @open-connection="openConnection" />
+      <AppMonitorView v-else-if="activeView === 'apps' && isDesktop" />
       <HostsView v-else-if="activeView === 'hosts'" @open-connection="openConnection" />
       <SmartHomeView v-else-if="activeView === 'smarthome'" @open-connection="openConnection" />
       <TelephonyView v-else-if="activeView === 'telephony'" @open-connection="openConnection" />

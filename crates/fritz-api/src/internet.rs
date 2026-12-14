@@ -85,23 +85,51 @@ impl Tr064Client {
             }
         };
 
-        let ip_xml = self
+        let ip_xml = match self
             .soap_call(control_url, service_type, "GetExternalIPAddress", "")
             .await
-            .ok();
+        {
+            Ok(xml) => Some(xml),
+            Err(_) => self
+                .soap_call(
+                    "/igdupnp/control/WANIPConn1",
+                    "urn:schemas-upnp-org:service:WANIPConnection:1",
+                    "GetExternalIPAddress",
+                    "",
+                )
+                .await
+                .ok(),
+        };
+
         let ipv6_xml = self
-            .soap_call(
-                control_url,
-                service_type,
-                "X_AVM_DE_GetExternalIPv6Address",
-                "",
+            .fetch_first_valid_soap(
+                &[
+                    (
+                        "/igdupnp/control/WANIPConn1",
+                        "urn:schemas-upnp-org:service:WANIPConnection:1",
+                        "X_AVM_DE_GetExternalIPv6Address",
+                    ),
+                    (control_url, service_type, "X_AVM_DE_GetExternalIPv6Address"),
+                    (control_url, service_type, "X_AVM-DE_GetExternalIPv6Address"),
+                ],
+                "NewExternalIPv6Address",
             )
-            .await
-            .ok();
+            .await;
+
         let ipv6_prefix_xml = self
-            .soap_call(control_url, service_type, "X_AVM_DE_GetIPv6Prefix", "")
-            .await
-            .ok();
+            .fetch_first_valid_soap(
+                &[
+                    (
+                        "/igdupnp/control/WANIPConn1",
+                        "urn:schemas-upnp-org:service:WANIPConnection:1",
+                        "X_AVM_DE_GetIPv6Prefix",
+                    ),
+                    (control_url, service_type, "X_AVM_DE_GetIPv6Prefix"),
+                    (control_url, service_type, "X_AVM-DE_GetIPv6Prefix"),
+                ],
+                "NewIPv6Prefix",
+            )
+            .await;
 
         let link_xml = self
             .soap_call(
@@ -229,6 +257,32 @@ impl Tr064Client {
 
         Ok(Some(parse_dsl_line_info(&info_xml, stats_xml.as_deref())?))
     }
+
+    async fn fetch_first_valid_soap(
+        &self,
+        candidates: &[(&str, &str, &str)],
+        expected_tag: &str,
+    ) -> Option<String> {
+        for &(path, service, action) in candidates {
+            if let Ok(xml) = self.soap_call(path, service, action, "").await {
+                if let Some(val) = find_tag_text(&xml, expected_tag) {
+                    if is_valid_ipv6_value(&val) {
+                        return Some(xml);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+fn is_valid_ipv6_value(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty()
+        && !matches!(
+            trimmed,
+            "::" | "0::0" | "::0" | "0::" | "0:0:0:0:0:0:0:0" | "0000:0000:0000:0000:0000:0000:0000:0000"
+        )
 }
 
 fn parse_dsl_line_info(info_xml: &str, stats_xml: Option<&str>) -> Result<DslLineInfo> {
@@ -309,10 +363,10 @@ fn parse_internet_status(
 
     let external_ipv6 = ipv6_xml
         .and_then(|xml| find_tag_text(xml, "NewExternalIPv6Address"))
-        .filter(|ip| ip != "::" && ip != "0::0");
+        .filter(|ip| is_valid_ipv6_value(ip));
 
     let ipv6_prefix = ipv6_prefix_xml.and_then(|xml| {
-        let prefix = find_tag_text(xml, "NewIPv6Prefix").filter(|p| p != "::" && p != "0::0")?;
+        let prefix = find_tag_text(xml, "NewIPv6Prefix").filter(|p| is_valid_ipv6_value(p))?;
         let length = find_tag_text(xml, "NewPrefixLength").filter(|l| l != "0");
         Some(match length {
             Some(len) => format!("{prefix}/{len}"),

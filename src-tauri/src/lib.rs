@@ -1,3 +1,4 @@
+mod app_monitor;
 mod secrets;
 
 use std::sync::{Arc, Mutex};
@@ -12,10 +13,11 @@ use fritz_api::{
     InternetStatus, NetworkHost, PhonebookContact, SmartHomeDevice, SystemStatus, TamInfo,
     TamMessage, ThroughputSample, WlanNetworkInfo,
 };
+use app_monitor::{AppMonitorSnapshot, AppMonitorState, MonitorPoller};
 use fritz_store::{
-    ConnectionSettings, DevicePresence, DslHistoryPoint, HistoryRange, HistoryResponse,
-    HostSnapshot, SettingsStore, SmartHomeHistoryPoint, SmartHomeSampleInput, ThroughputStore,
-    VolumeHistoryResponse,
+    AppChangeEvent, AppFingerprint, AppUsageResponse, ConnectionSettings, DevicePresence,
+    DslHistoryPoint, HistoryRange, HistoryResponse, HostSnapshot, SettingsStore,
+    SmartHomeHistoryPoint, SmartHomeSampleInput, ThroughputStore, VolumeHistoryResponse,
 };
 use qrcode::render::svg;
 use qrcode::QrCode;
@@ -54,6 +56,7 @@ struct AppState {
     throughput_store: Arc<ThroughputStore>,
     aha_sid: Mutex<Option<String>>,
     callmonitor_status: Arc<Mutex<CallMonitorStatus>>,
+    app_monitor: Arc<AppMonitorState>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1064,6 +1067,65 @@ fn send_test_notification(app: AppHandle) -> Result<(), String> {
         .map_err(|e| format!("Benachrichtigung konnte nicht gesendet werden: {e}"))
 }
 
+#[tauri::command]
+fn get_app_monitor_snapshot(state: State<'_, AppState>) -> AppMonitorSnapshot {
+    state.app_monitor.current_snapshot()
+}
+
+#[tauri::command]
+fn get_app_usage_history(
+    range: HistoryRange,
+    state: State<'_, AppState>,
+) -> Result<AppUsageResponse, String> {
+    state
+        .throughput_store
+        .query_app_usage(range)
+        .map_err(|e| format!("App-Datenverbrauch konnte nicht geladen werden: {e}"))
+}
+
+#[tauri::command]
+fn get_app_change_events(
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<AppChangeEvent>, String> {
+    state
+        .throughput_store
+        .query_app_change_events(limit.unwrap_or(200))
+        .map_err(|e| format!("Änderungsprotokoll konnte nicht geladen werden: {e}"))
+}
+
+#[tauri::command]
+fn acknowledge_app_change_event(id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .throughput_store
+        .acknowledge_app_change_event(id)
+        .map_err(|e| format!("Ereignis konnte nicht bestätigt werden: {e}"))
+}
+
+#[tauri::command]
+fn acknowledge_all_app_change_events(state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .throughput_store
+        .acknowledge_all_app_change_events()
+        .map_err(|e| format!("Ereignisse konnten nicht bestätigt werden: {e}"))
+}
+
+#[tauri::command]
+fn get_app_fingerprints(state: State<'_, AppState>) -> Result<Vec<AppFingerprint>, String> {
+    state
+        .throughput_store
+        .query_app_fingerprints()
+        .map_err(|e| format!("Anwendungsliste konnte nicht geladen werden: {e}"))
+}
+
+#[tauri::command]
+fn restart_as_administrator(app: AppHandle) -> Result<(), String> {
+    app_monitor::stop_etw_session();
+    app_monitor::restart_elevated()?;
+    app.exit(0);
+    Ok(())
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -1341,9 +1403,48 @@ fn spawn_callmonitor_listener(app: AppHandle, status: Arc<Mutex<CallMonitorStatu
     });
 }
 
+fn spawn_app_monitor_poller(
+    app: AppHandle,
+    store: Arc<ThroughputStore>,
+    monitor: Arc<AppMonitorState>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("app-monitor-poller".into())
+        .spawn(move || {
+            let mut poller = MonitorPoller::new();
+            let interval = app_monitor::poll_interval();
+            loop {
+                let (snapshot, changes) = poller.tick(&monitor, &store);
+                let _ = app.emit("app-monitor-snapshot", snapshot);
+
+                if !changes.is_empty() {
+                    let notify_enabled = settings_store(&app)
+                        .and_then(|s| s.load().map_err(|e| e.to_string()))
+                        .map(|cfg| cfg.desktop_notifications)
+                        .unwrap_or(true);
+
+                    for ev in changes {
+                        let _ = app.emit("app-change-event", &ev);
+                        if notify_enabled {
+                            let title = format!("Anwendung geändert: {}", ev.app_name);
+                            let _ = app
+                                .notification()
+                                .builder()
+                                .title(title)
+                                .body(ev.summary.clone())
+                                .show();
+                        }
+                    }
+                }
+
+                std::thread::sleep(interval);
+            }
+        });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -1365,17 +1466,21 @@ pub fn run() {
                 host: String::new(),
                 last_error: None,
             }));
+            let app_monitor = Arc::new(AppMonitorState::new());
 
             app.manage(AppState {
                 throughput_store: Arc::clone(&throughput_store),
                 aha_sid: Mutex::new(None),
                 callmonitor_status: Arc::clone(&callmonitor_status),
+                app_monitor: Arc::clone(&app_monitor),
             });
 
             setup_tray(app.handle())?;
             spawn_throughput_poller(app.handle().clone(), Arc::clone(&throughput_store));
-            spawn_hosts_poller(app.handle().clone(), throughput_store);
+            spawn_hosts_poller(app.handle().clone(), Arc::clone(&throughput_store));
             spawn_callmonitor_listener(app.handle().clone(), callmonitor_status);
+            app_monitor::start_etw_thread(Arc::clone(&app_monitor));
+            spawn_app_monitor_poller(app.handle().clone(), throughput_store, app_monitor);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1428,7 +1533,20 @@ pub fn run() {
             get_device_log,
             dial_number,
             send_test_notification,
+            get_app_monitor_snapshot,
+            get_app_usage_history,
+            get_app_change_events,
+            acknowledge_app_change_event,
+            acknowledge_all_app_change_events,
+            get_app_fingerprints,
+            restart_as_administrator,
         ])
-        .run(tauri::generate_context!())
-        .expect("Fehler beim Starten von FritzBoxApp");
+        .build(tauri::generate_context!())
+        .expect("Fehler beim Initialisieren von FritzBoxApp");
+
+    app.run(|_app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            app_monitor::stop_etw_session();
+        }
+    });
 }

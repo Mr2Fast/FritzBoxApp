@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 
 const RAW_RETENTION_SECS: i64 = 48 * 3600;
-const HOUR_SECS: i64 = 3600;
+pub(crate) const HOUR_SECS: i64 = 3600;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +22,7 @@ pub enum HistoryRange {
 }
 
 impl HistoryRange {
-    fn window_secs(self) -> i64 {
+    pub(crate) fn window_secs(self) -> i64 {
         match self {
             HistoryRange::Day => 24 * 3600,
             HistoryRange::Week => 7 * 24 * 3600,
@@ -42,7 +42,7 @@ impl HistoryRange {
         }
     }
 
-    fn volume_bucket_secs(self) -> i64 {
+    pub(crate) fn volume_bucket_secs(self) -> i64 {
         match self {
             HistoryRange::Day => 3600,           // hourly bars (up to 24)
             HistoryRange::Week => 86_400,        // daily bars (up to 7)
@@ -140,7 +140,7 @@ pub struct HistoryResponse {
 }
 
 pub struct ThroughputStore {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
 }
 
 impl ThroughputStore {
@@ -214,7 +214,51 @@ impl ThroughputStore {
                  down_snr_db REAL,
                  up_snr_db REAL,
                  crc_errors INTEGER
-             );",
+             );
+
+             CREATE TABLE IF NOT EXISTS app_fingerprints (
+                 exe_key TEXT PRIMARY KEY,
+                 exe_path TEXT NOT NULL,
+                 app_name TEXT NOT NULL,
+                 company_name TEXT,
+                 file_description TEXT,
+                 file_version TEXT,
+                 product_version TEXT,
+                 file_size INTEGER NOT NULL,
+                 modified_ts INTEGER NOT NULL,
+                 sha256 TEXT NOT NULL,
+                 first_seen_ts INTEGER NOT NULL,
+                 last_seen_ts INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS app_traffic_hourly (
+                 bucket_ts INTEGER NOT NULL,
+                 exe_key TEXT NOT NULL,
+                 down_bytes INTEGER NOT NULL,
+                 up_bytes INTEGER NOT NULL,
+                 PRIMARY KEY (bucket_ts, exe_key)
+             );
+
+             CREATE TABLE IF NOT EXISTS app_change_events (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 detected_ts INTEGER NOT NULL,
+                 exe_key TEXT NOT NULL,
+                 exe_path TEXT NOT NULL,
+                 app_name TEXT NOT NULL,
+                 change_kind TEXT NOT NULL,
+                 summary TEXT NOT NULL,
+                 old_file_version TEXT,
+                 new_file_version TEXT,
+                 old_product_version TEXT,
+                 new_product_version TEXT,
+                 old_company TEXT,
+                 new_company TEXT,
+                 old_sha256 TEXT,
+                 new_sha256 TEXT,
+                 acknowledged INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS idx_app_change_events_ts ON app_change_events (detected_ts DESC);
+             CREATE INDEX IF NOT EXISTS idx_app_traffic_hourly_exe ON app_traffic_hourly (exe_key, bucket_ts);",
         )?;
 
         Ok(Self {

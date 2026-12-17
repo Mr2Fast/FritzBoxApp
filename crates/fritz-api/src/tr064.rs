@@ -16,7 +16,7 @@ impl Tr064Client {
     pub fn new(config: FritzConfig) -> Result<Self> {
         if config.normalized_host().is_empty() {
             return Err(FritzError::InvalidConfig(
-                "FRITZ!Box-Adresse darf nicht leer sein.".into(),
+                "FRITZ!Box address cannot be empty.".into(),
             ));
         }
 
@@ -76,7 +76,7 @@ impl Tr064Client {
                 .and_then(|v| v.to_str().ok())
                 .ok_or_else(|| {
                     FritzError::AuthFailed(
-                        "401 Unauthorized ohne WWW-Authenticate-Header.".into(),
+                        "401 Unauthorized without a WWW-Authenticate header.".into(),
                     )
                 })?;
 
@@ -108,7 +108,7 @@ impl Tr064Client {
 
         if status == StatusCode::UNAUTHORIZED {
             return Err(FritzError::AuthFailed(
-                "Benutzername oder Passwort für TR-064 wurde abgelehnt.".into(),
+                "The TR-064 username or password was rejected.".into(),
             ));
         }
 
@@ -138,7 +138,7 @@ impl Tr064Client {
         let (url, uri_for_digest) =
             if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
                 let parsed = url::Url::parse(trimmed)
-                    .map_err(|e| FritzError::InvalidConfig(format!("Ungültige URL: {e}")))?;
+                    .map_err(|e| FritzError::InvalidConfig(format!("Invalid URL: {e}")))?;
                 let mut uri = parsed.path().to_string();
                 if let Some(q) = parsed.query() {
                     uri.push('?');
@@ -165,7 +165,7 @@ impl Tr064Client {
                 .and_then(|v| v.to_str().ok())
                 .ok_or_else(|| {
                     FritzError::AuthFailed(
-                        "401 Unauthorized ohne WWW-Authenticate-Header.".into(),
+                        "401 Unauthorized without a WWW-Authenticate header.".into(),
                     )
                 })?;
 
@@ -228,7 +228,7 @@ impl Tr064Client {
         };
 
         let parsed = url::Url::parse(&url)
-            .map_err(|e| FritzError::InvalidConfig(format!("Ungültige URL: {e}")))?;
+            .map_err(|e| FritzError::InvalidConfig(format!("Invalid URL: {e}")))?;
         let mut uri_for_digest = parsed.path().to_string();
         if let Some(q) = parsed.query() {
             uri_for_digest.push('?');
@@ -243,7 +243,7 @@ impl Tr064Client {
                 .and_then(|v| v.to_str().ok())
                 .ok_or_else(|| {
                     FritzError::AuthFailed(
-                        "401 Unauthorized ohne WWW-Authenticate-Header.".into(),
+                        "401 Unauthorized without a WWW-Authenticate header.".into(),
                     )
                 })?;
 
@@ -270,7 +270,7 @@ impl Tr064Client {
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(FritzError::AuthFailed(
-                "Zugriff auf Sprachnachricht verweigert (SID abgelaufen oder fehlende Berechtigung)."
+                "Access to the voicemail was denied (the SID may have expired or permission may be missing)."
                     .into(),
             ));
         }
@@ -311,7 +311,7 @@ fn simple_cnonce() -> u64 {
 
 fn parse_device_info(xml: &str) -> Result<DeviceInfo> {
     let doc = roxmltree::Document::parse(xml)
-        .map_err(|e| FritzError::Xml(format!("DeviceInfo-XML ungültig: {e}")))?;
+        .map_err(|e| FritzError::Xml(format!("Invalid DeviceInfo XML: {e}")))?;
 
     let find_text = |tag: &str| -> Option<String> {
         doc.descendants()
@@ -322,9 +322,9 @@ fn parse_device_info(xml: &str) -> Result<DeviceInfo> {
     };
 
     let model_name = find_text("NewModelName").ok_or_else(|| {
-        FritzError::Xml("Feld NewModelName fehlt in der TR-064-Antwort.".into())
+        FritzError::Xml("NewModelName is missing from the TR-064 response.".into())
     })?;
-    let software_version = find_text("NewSoftwareVersion").unwrap_or_else(|| "Unbekannt".into());
+    let software_version = find_text("NewSoftwareVersion").unwrap_or_else(|| "Unknown".into());
     let serial_number = find_text("NewSerialNumber");
     let uptime_seconds = find_text("NewUpTime").and_then(|v| v.parse::<u64>().ok());
 
@@ -349,7 +349,7 @@ fn parse_soap_fault(xml: &str) -> Option<(String, String)> {
         .descendants()
         .find(|n| n.has_tag_name("errorDescription"))
         .and_then(|n| n.text())
-        .unwrap_or("Unbekannter SOAP-Fehler")
+        .unwrap_or("Unknown SOAP error")
         .trim()
         .to_string();
     Some((code, desc))

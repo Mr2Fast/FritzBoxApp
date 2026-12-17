@@ -19,13 +19,13 @@ pub use history::{
 
 #[derive(Debug, Error)]
 pub enum StoreError {
-    #[error("Dateisystem-Fehler: {0}")]
+    #[error("Filesystem error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("JSON-Fehler: {0}")]
+    #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
-    #[error("Datenbank-Fehler: {0}")]
+    #[error("Database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }
 
@@ -49,6 +49,7 @@ fn default_dialer_scheme() -> String {
 pub struct ConnectionSettings {
     pub host: String,
     pub username: String,
+    #[serde(default = "default_true")]
     pub use_https: bool,
     pub accept_invalid_certs: bool,
     #[serde(default = "default_true")]
@@ -74,7 +75,7 @@ impl Default for ConnectionSettings {
         Self {
             host: "fritz.box".into(),
             username: String::new(),
-            use_https: false,
+            use_https: true,
             accept_invalid_certs: true,
             minimize_to_tray: true,
             desktop_notifications: true,

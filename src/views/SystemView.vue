@@ -30,17 +30,17 @@ async function runAppUpdateCheck() {
     const update = await checkAppUpdate();
     if (update) {
       availableAppUpdate.value = update;
-      appUpdateMessage.value = `Neue App-Version ${update.version} verfügbar.`;
+      appUpdateMessage.value = `New app version ${update.version} is available.`;
     } else {
-      appUpdateMessage.value = "FritzBoxApp ist auf dem neuesten Stand.";
+      appUpdateMessage.value = "FritzBoxApp is up to date.";
     }
   } catch (err) {
     const msg = String(err);
     if (msg.includes("pubkey") || msg.includes("<OWNER>") || msg.includes("base64")) {
       appUpdateError.value =
-        "Auto-Updater ist noch mit Platzhaltern konfiguriert. Trage dein GitHub-Repo und deinen Tauri-Public-Key in src-tauri/tauri.conf.json ein.";
+        "The auto-updater still has placeholder settings. Enter your GitHub repository and Tauri public key in src-tauri/tauri.conf.json.";
     } else {
-      appUpdateError.value = `App-Update-Prüfung fehlgeschlagen: ${msg}`;
+      appUpdateError.value = `App update check failed: ${msg}`;
     }
   } finally {
     appUpdateChecking.value = false;
@@ -52,7 +52,7 @@ async function installAppUpdate() {
   if (!update) return;
   appUpdateInstalling.value = true;
   appUpdateError.value = null;
-  appUpdateMessage.value = `Lade Version ${update.version} herunter...`;
+  appUpdateMessage.value = `Downloading version ${update.version}...`;
   try {
     let downloaded = 0;
     let contentLength = 0;
@@ -63,16 +63,16 @@ async function installAppUpdate() {
         downloaded += event.data.chunkLength;
         if (contentLength > 0) {
           const pct = Math.min(100, Math.round((downloaded / contentLength) * 100));
-          appUpdateMessage.value = `Lade Version ${update.version} herunter (${pct} %)...`;
+          appUpdateMessage.value = `Downloading version ${update.version} (${pct}%)...`;
         }
       } else if (event.event === "Finished") {
-        appUpdateMessage.value = "Download abgeschlossen – installiere Update...";
+        appUpdateMessage.value = "Download complete — installing update...";
       }
     });
     await relaunch();
   } catch (err) {
     appUpdateMessage.value = null;
-    appUpdateError.value = `Installation fehlgeschlagen: ${String(err)}`;
+    appUpdateError.value = `Installation failed: ${String(err)}`;
   } finally {
     appUpdateInstalling.value = false;
   }
@@ -107,82 +107,82 @@ function refreshAll() {
   <div>
     <header class="view-header">
       <div>
-        <h1>System, Updates & Ereignisse</h1>
-        <p>Gerätedaten, FRITZ!OS-Update-Prüfung und System-Ereignislog.</p>
+        <h1>System, updates & events</h1>
+        <p>Device information, FRITZ!OS update check, and system event log.</p>
       </div>
       <button
         type="button"
         :disabled="fritz.systemLoading || fritz.deviceLogLoading"
         @click="refreshAll"
       >
-        {{ fritz.systemLoading ? "Prüft..." : "Aktualisieren" }}
+        {{ fritz.systemLoading ? "Checking..." : "Refresh" }}
       </button>
     </header>
 
     <div v-if="fritz.systemError" class="notice error" role="alert">
-      <div>Systemdaten konnten nicht geladen werden: {{ fritz.systemError }}</div>
+      <div>Could not load system data: {{ fritz.systemError }}</div>
       <div class="notice-actions">
         <button type="button" class="small" @click="emit('open-connection')">
-          Verbindung prüfen
+          Check connection
         </button>
       </div>
     </div>
 
     <p v-if="fritz.systemLoading && !fritz.system" class="empty-state" role="status">
-      System- und Update-Status werden von der FRITZ!Box abgefragt...
+      Loading system and update status from the FRITZ!Box...
     </p>
 
     <template v-if="fritz.system">
       <section class="panel" aria-labelledby="update-heading">
         <div class="panel-header">
-          <h2 id="update-heading">FRITZ!OS-Update-Status</h2>
+          <h2 id="update-heading">FRITZ!OS update status</h2>
           <span
             class="status-tag"
             :class="fritz.system.updateInfo.upgradeAvailable ? 'warn' : 'ok'"
           >
             {{
               fritz.system.updateInfo.upgradeAvailable
-                ? "Update verfügbar"
-                : "Auf dem neuesten Stand"
+                ? "Update available"
+                : "Up to date"
             }}
           </span>
         </div>
 
         <dl class="meta-list">
-          <dt>Installierte Version</dt>
+          <dt>Installed version</dt>
           <dd class="tabular">{{ fritz.system.deviceInfo.softwareVersion }}</dd>
 
           <template v-if="fritz.system.updateInfo.upgradeAvailable">
-            <dt>Verfügbare Version</dt>
+            <dt>Available version</dt>
             <dd class="tabular">
-              {{ fritz.system.updateInfo.availableVersion || "Neue Version gemeldet" }}
+              {{ fritz.system.updateInfo.availableVersion || "New version reported" }}
             </dd>
           </template>
 
           <template v-if="fritz.system.updateInfo.updateState">
-            <dt>Update-Zustand</dt>
+            <dt>Update status</dt>
             <dd>{{ fritz.system.updateInfo.updateState }}</dd>
           </template>
 
           <template v-if="fritz.system.updateInfo.infoUrl">
-            <dt>Versionshinweise</dt>
+            <dt>Release notes</dt>
             <dd>{{ fritz.system.updateInfo.infoUrl }}</dd>
           </template>
         </dl>
       </section>
 
       <section class="panel" aria-labelledby="device-heading">
-        <h2 id="device-heading">FRITZ!Box-Informationen</h2>
+        <h2 id="device-heading">FRITZ!Box information</h2>
         <dl class="meta-list">
-          <dt>Modell</dt>
+          <dt>Model</dt>
           <dd>{{ fritz.system.deviceInfo.modelName }}</dd>
 
-          <dt>Laufzeit</dt>
+          <dt>Uptime</dt>
           <dd class="tabular">{{ formatUptime(fritz.system.deviceInfo.uptimeSeconds) }}</dd>
 
-          <dt>Seriennummer</dt>
+          <dt>Serial number</dt>
           <dd class="tabular">
-            {{ fritz.system.deviceInfo.serialNumber || "Nicht gemeldet" }}
+            {{ fritz.system.deviceInfo.serialNumber || "Not reported" }}
           </dd>
         </dl>
       </section>
@@ -191,7 +191,7 @@ function refreshAll() {
     <!-- App Auto-Updater (Desktop only) -->
     <section v-if="isDesktop" class="panel" aria-labelledby="app-update-heading">
       <div class="panel-header">
-        <h2 id="app-update-heading">FritzBoxApp-Updates (Auto-Updater)</h2>
+        <h2 id="app-update-heading">FritzBoxApp updates (auto-updater)</h2>
         <div class="actions">
           <button
             type="button"
@@ -199,7 +199,7 @@ function refreshAll() {
             :disabled="appUpdateChecking || appUpdateInstalling"
             @click="runAppUpdateCheck"
           >
-            {{ appUpdateChecking ? "Prüft..." : "Nach App-Update suchen" }}
+            {{ appUpdateChecking ? "Checking..." : "Check for app updates" }}
           </button>
           <button
             v-if="availableAppUpdate"
@@ -210,8 +210,8 @@ function refreshAll() {
           >
             {{
               appUpdateInstalling
-                ? "Installiert & startet neu..."
-                : `Version ${availableAppUpdate.version} installieren`
+                ? "Installing and restarting..."
+                : `Install version ${availableAppUpdate.version}`
             }}
           </button>
         </div>
@@ -226,26 +226,26 @@ function refreshAll() {
       </div>
 
       <p v-else class="empty-state">
-        Prüft GitHub Releases auf signierte Updates für FritzBoxApp und installiert sie auf Wunsch automatisch.
+        Checks GitHub Releases for signed FritzBoxApp updates. You can choose when to install them.
       </p>
     </section>
 
     <!-- Event Log -->
     <section class="panel" aria-labelledby="log-heading">
       <div class="panel-header">
-        <h2 id="log-heading">Ereignislog ({{ filteredLog.length }})</h2>
+        <h2 id="log-heading">Event log ({{ filteredLog.length }})</h2>
       </div>
 
       <div v-if="fritz.deviceLogError" class="notice error" role="alert">
-        Ereignislog konnte nicht geladen werden: {{ fritz.deviceLogError }}
+        Could not load event log: {{ fritz.deviceLogError }}
       </div>
 
       <div class="toolbar">
         <input
           v-model="logSearch"
           type="search"
-          aria-label="Ereignislog durchsuchen"
-          placeholder="Nach Stichwort oder Uhrzeit filtern (z. B. WLAN, DSL, Anmeldung)..."
+          aria-label="Search event log"
+          placeholder="Filter by keyword or time (e.g. Wi-Fi, DSL, login)..."
         />
       </div>
 
@@ -254,11 +254,11 @@ function refreshAll() {
         class="empty-state"
         role="status"
       >
-        Ereignislog wird von der FRITZ!Box geladen...
+        Loading event log from the FRITZ!Box...
       </p>
 
       <p v-else-if="filteredLog.length === 0" class="empty-state">
-        Keine passenden Einträge im Ereignislog gefunden.
+        No matching event log entries found.
       </p>
 
       <div v-else class="log-list">

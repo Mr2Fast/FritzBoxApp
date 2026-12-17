@@ -11,7 +11,7 @@ pub mod wlan;
 
 use serde::{Deserialize, Serialize};
 
-pub use aha::SmartHomeDevice;
+pub use aha::{DnsFilterSnapshot, SmartHomeDevice};
 pub use callmonitor::{CallMonitorEvent, CallMonitorEventKind};
 pub use error::{FritzError, Result};
 pub use hosts::NetworkHost;

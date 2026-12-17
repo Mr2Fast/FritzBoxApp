@@ -2,7 +2,7 @@ mod app_monitor;
 mod secrets;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use app_monitor::{AppMonitorSnapshot, AppMonitorState, MonitorPoller};
 use base64::Engine as _;
@@ -15,8 +15,8 @@ use fritz_api::{
     TamInfo, TamMessage, ThroughputSample, WlanNetworkInfo,
 };
 use fritz_store::{
-    AppChangeEvent, AppFingerprint, AppUsageResponse, ConnectionSettings, DevicePresence,
-    DslHistoryPoint, HistoryRange, HistoryResponse, HostSnapshot, SettingsStore,
+    AppChangeEvent, AppFingerprint, AppUsageResponse, DevicePresence, DslHistoryPoint,
+    HistoryRange, HistoryResponse, HostSnapshot, RouterRestartSchedule, SettingsStore,
     SmartHomeHistoryPoint, SmartHomeSampleInput, ThroughputStore, VolumeHistoryResponse,
 };
 use qrcode::render::svg;
@@ -180,24 +180,25 @@ fn save_connection_settings(
         "callto" => "callto".to_string(),
         _ => "tel".to_string(),
     };
-    let settings = ConnectionSettings {
-        host: payload.host.trim().to_string(),
-        username: payload.username.trim().to_string(),
-        use_https: payload.use_https,
-        accept_invalid_certs: payload.accept_invalid_certs,
-        minimize_to_tray: payload.minimize_to_tray,
-        desktop_notifications: payload.desktop_notifications,
-        collector_url: payload
-            .collector_url
-            .trim()
-            .trim_end_matches('/')
-            .to_string(),
-        collector_token: payload.collector_token.trim().to_string(),
-        server_proxy_live: payload.server_proxy_live,
-        dialer_mode,
-        dialer_scheme,
-        dialer_exe_path: payload.dialer_exe_path.trim().to_string(),
-    };
+    let mut settings = store
+        .load()
+        .map_err(|e| format!("Could not load settings: {e}"))?;
+    settings.host = payload.host.trim().to_string();
+    settings.username = payload.username.trim().to_string();
+    settings.use_https = payload.use_https;
+    settings.accept_invalid_certs = payload.accept_invalid_certs;
+    settings.minimize_to_tray = payload.minimize_to_tray;
+    settings.desktop_notifications = payload.desktop_notifications;
+    settings.collector_url = payload
+        .collector_url
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
+    settings.collector_token = payload.collector_token.trim().to_string();
+    settings.server_proxy_live = payload.server_proxy_live;
+    settings.dialer_mode = dialer_mode;
+    settings.dialer_scheme = dialer_scheme;
+    settings.dialer_exe_path = payload.dialer_exe_path.trim().to_string();
 
     store
         .save(&settings)
@@ -541,6 +542,66 @@ async fn get_system_status(app: AppHandle) -> Result<SystemStatus, String> {
     let config = build_saved_config(&app)?;
     let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
     client.get_system_status().await.map_err(|e| e.to_string())
+}
+
+const MIN_ROUTER_RESTART_INTERVAL_HOURS: u64 = 1;
+const MAX_ROUTER_RESTART_INTERVAL_HOURS: u64 = 8_760;
+
+#[tauri::command]
+fn get_router_restart_schedule(app: AppHandle) -> Result<RouterRestartSchedule, String> {
+    settings_store(&app)?
+        .load()
+        .map(|settings| settings.router_restart_schedule)
+        .map_err(|error| format!("Could not load restart schedule: {error}"))
+}
+
+#[tauri::command]
+fn save_router_restart_schedule(
+    app: AppHandle,
+    enabled: bool,
+    interval_hours: u64,
+) -> Result<RouterRestartSchedule, String> {
+    if !(MIN_ROUTER_RESTART_INTERVAL_HOURS..=MAX_ROUTER_RESTART_INTERVAL_HOURS)
+        .contains(&interval_hours)
+    {
+        return Err(format!(
+            "Choose an interval from {MIN_ROUTER_RESTART_INTERVAL_HOURS} to {MAX_ROUTER_RESTART_INTERVAL_HOURS} hours."
+        ));
+    }
+
+    let store = settings_store(&app)?;
+    let mut settings = store
+        .load()
+        .map_err(|error| format!("Could not load settings: {error}"))?;
+    if enabled {
+        let config = build_saved_config(&app)?;
+        if config.username.trim().is_empty() || config.password.is_empty() {
+            return Err(
+                "Save the FRITZ!Box username and password before enabling automatic restarts."
+                    .into(),
+            );
+        }
+    }
+
+    let now = unix_time_seconds();
+    let schedule = &mut settings.router_restart_schedule;
+    schedule.enabled = enabled;
+    schedule.interval_hours = interval_hours;
+    schedule.next_restart_at_unix = enabled.then_some(now + (interval_hours as i64 * 3_600));
+    schedule.last_error = None;
+    let updated_schedule = schedule.clone();
+    store
+        .save(&settings)
+        .map_err(|error| format!("Could not save restart schedule: {error}"))?;
+
+    Ok(updated_schedule)
+}
+
+fn unix_time_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 async fn load_dns_filter_snapshot(
@@ -1419,6 +1480,103 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn spawn_router_restart_scheduler(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        let mut checked_startup_schedule = false;
+        loop {
+            interval.tick().await;
+
+            let Ok(store) = settings_store(&app) else {
+                continue;
+            };
+            let Ok(mut settings) = store.load() else {
+                continue;
+            };
+            let schedule = &mut settings.router_restart_schedule;
+            if !schedule.enabled {
+                continue;
+            }
+
+            let now = unix_time_seconds();
+            let interval_seconds = (schedule.interval_hours.clamp(
+                MIN_ROUTER_RESTART_INTERVAL_HOURS,
+                MAX_ROUTER_RESTART_INTERVAL_HOURS,
+            ) as i64)
+                * 3_600;
+            if !checked_startup_schedule {
+                checked_startup_schedule = true;
+                if schedule
+                    .next_restart_at_unix
+                    .is_some_and(|next_restart| next_restart <= now)
+                {
+                    // A missed restart is skipped. Never reboot immediately just because the
+                    // app was closed when the scheduled time passed.
+                    schedule.next_restart_at_unix = Some(now + interval_seconds);
+                    let _ = store.save(&settings);
+                    continue;
+                }
+            }
+            let Some(next_restart) = schedule.next_restart_at_unix else {
+                schedule.next_restart_at_unix = Some(now + interval_seconds);
+                let _ = store.save(&settings);
+                continue;
+            };
+            if now < next_restart {
+                continue;
+            }
+
+            // Move the deadline before the network call so a timeout or app restart cannot
+            // cause repeated reboot requests every scheduler tick.
+            schedule.next_restart_at_unix = Some(now + interval_seconds);
+            schedule.last_attempt_at_unix = Some(now);
+            schedule.last_error = None;
+            if store.save(&settings).is_err() {
+                continue;
+            }
+
+            let result = async {
+                let config = build_saved_config(&app)?;
+                let client = Tr064Client::new(config).map_err(|error| error.to_string())?;
+                client
+                    .reboot_router()
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            .await;
+
+            let Ok(mut latest_settings) = store.load() else {
+                continue;
+            };
+            let latest_schedule = &mut latest_settings.router_restart_schedule;
+            let notification_body = match result {
+                Ok(()) => {
+                    latest_schedule.last_success_at_unix = Some(now);
+                    latest_schedule.last_error = None;
+                    "The restart request was accepted. Network access will be interrupted while the FRITZ!Box restarts.".to_string()
+                }
+                Err(error) => {
+                    latest_schedule.last_error = Some(error.clone());
+                    format!("The automatic restart could not be confirmed: {error}")
+                }
+            };
+            let restart_snapshot = latest_schedule.clone();
+            let notify = latest_settings.desktop_notifications;
+            let _ = store.save(&latest_settings);
+            let _ = app.emit("router-restart-schedule-updated", restart_snapshot);
+
+            if notify {
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title("Automatic FRITZ!Box restart")
+                    .body(notification_body)
+                    .show();
+            }
+        }
+    });
+}
+
 fn format_mbit_tooltip(bytes_per_sec: u64) -> String {
     let mbit = (bytes_per_sec as f64 * 8.0) / 1_000_000.0;
     format!("{mbit:.1} Mbit/s")
@@ -1710,6 +1868,7 @@ pub fn run() {
             });
 
             setup_tray(app.handle())?;
+            spawn_router_restart_scheduler(app.handle().clone());
             spawn_throughput_poller(app.handle().clone(), Arc::clone(&throughput_store));
             spawn_hosts_poller(app.handle().clone(), Arc::clone(&throughput_store));
             spawn_callmonitor_listener(app.handle().clone(), callmonitor_status);
@@ -1770,6 +1929,8 @@ pub fn run() {
             get_autostart_enabled,
             set_autostart_enabled,
             get_device_log,
+            get_router_restart_schedule,
+            save_router_restart_schedule,
             dial_number,
             send_test_notification,
             get_app_monitor_snapshot,

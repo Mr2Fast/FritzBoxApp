@@ -43,6 +43,19 @@ impl Tr064Client {
         parse_device_info(&xml)
     }
 
+    /// Reboots the FRITZ!Box through `DeviceConfig:1#Reboot`.
+    /// This action requires the FRITZ!Box user's configuration permission.
+    pub async fn reboot_router(&self) -> Result<()> {
+        self.soap_call(
+            "/upnp/control/deviceconfig",
+            "urn:dslforum-org:service:DeviceConfig:1",
+            "Reboot",
+            "",
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn soap_call(
         &self,
         control_path: &str,

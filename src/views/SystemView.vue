@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { check as checkAppUpdate, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { isTauriRuntime } from "../api/backend";
+import { callBackend, isTauriRuntime } from "../api/backend";
 import { useFritzStore } from "../stores/fritz";
 import { formatUptime } from "../utils/format";
 
@@ -20,6 +20,95 @@ const appUpdateInstalling = ref(false);
 const appUpdateMessage = ref<string | null>(null);
 const appUpdateError = ref<string | null>(null);
 const availableAppUpdate = shallowRef<Update | null>(null);
+
+interface RouterRestartSchedule {
+  enabled: boolean;
+  intervalHours: number;
+  nextRestartAtUnix: number | null;
+  lastAttemptAtUnix: number | null;
+  lastSuccessAtUnix: number | null;
+  lastError: string | null;
+}
+
+const restartSchedule = ref<RouterRestartSchedule | null>(null);
+const restartEnabledInput = ref(false);
+const restartIntervalInput = ref(168);
+const restartScheduleLoading = ref(false);
+const restartScheduleSaving = ref(false);
+const restartScheduleError = ref<string | null>(null);
+const restartScheduleMessage = ref<string | null>(null);
+let restartScheduleTimer: number | undefined;
+
+function formatRestartTime(timestamp: number | null | undefined): string {
+  if (!timestamp) return "Not available";
+  return new Date(timestamp * 1000).toLocaleString("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+const nextRestartText = computed(() =>
+  restartSchedule.value?.enabled
+    ? formatRestartTime(restartSchedule.value.nextRestartAtUnix)
+    : "Not scheduled"
+);
+
+const lastRestartText = computed(() =>
+  formatRestartTime(restartSchedule.value?.lastSuccessAtUnix)
+);
+
+async function loadRouterRestartSchedule(syncInputs = false) {
+  if (!isDesktop) return;
+  restartScheduleLoading.value = true;
+  try {
+    const schedule = await callBackend<RouterRestartSchedule>("get_router_restart_schedule");
+    restartSchedule.value = schedule;
+    if (syncInputs) {
+      restartEnabledInput.value = schedule.enabled;
+      restartIntervalInput.value = schedule.intervalHours;
+    }
+    restartScheduleError.value = null;
+  } catch (error) {
+    restartScheduleError.value = String(error);
+  } finally {
+    restartScheduleLoading.value = false;
+  }
+}
+
+async function saveRouterRestartSchedule() {
+  const intervalHours = Number(restartIntervalInput.value);
+  if (!Number.isInteger(intervalHours) || intervalHours < 1 || intervalHours > 8760) {
+    restartScheduleError.value = "Choose an interval from 1 to 8,760 hours.";
+    return;
+  }
+
+  if (restartEnabledInput.value && !restartSchedule.value?.enabled) {
+    const confirmed = window.confirm(
+      `Enable automatic router restarts every ${intervalHours} hours? The FRITZ!Box and all connected devices will temporarily lose network access. FritzBoxApp must remain open or minimized to the tray.`
+    );
+    if (!confirmed) return;
+  }
+
+  restartScheduleSaving.value = true;
+  restartScheduleError.value = null;
+  restartScheduleMessage.value = null;
+  try {
+    const schedule = await callBackend<RouterRestartSchedule>("save_router_restart_schedule", {
+      enabled: restartEnabledInput.value,
+      intervalHours,
+    });
+    restartSchedule.value = schedule;
+    restartEnabledInput.value = schedule.enabled;
+    restartIntervalInput.value = schedule.intervalHours;
+    restartScheduleMessage.value = schedule.enabled
+      ? "Restart schedule saved. The countdown starts now."
+      : "Automatic router restarts are disabled.";
+  } catch (error) {
+    restartScheduleError.value = String(error);
+  } finally {
+    restartScheduleSaving.value = false;
+  }
+}
 
 async function runAppUpdateCheck() {
   appUpdateChecking.value = true;
@@ -50,6 +139,11 @@ async function runAppUpdateCheck() {
 async function installAppUpdate() {
   const update = availableAppUpdate.value;
   if (!update) return;
+  const confirmed = window.confirm(
+    "This update comes from Syntafin's original project. Installing it will replace this standalone build and remove its custom changes. Continue?"
+  );
+  if (!confirmed) return;
+
   appUpdateInstalling.value = true;
   appUpdateError.value = null;
   appUpdateMessage.value = `Downloading version ${update.version}...`;
@@ -84,6 +178,18 @@ onMounted(() => {
   }
   if (fritz.deviceLog.length === 0 && !fritz.deviceLogLoading) {
     fritz.fetchDeviceLog();
+  }
+  if (isDesktop) {
+    void loadRouterRestartSchedule(true);
+    restartScheduleTimer = window.setInterval(() => {
+      void loadRouterRestartSchedule();
+    }, 30_000);
+  }
+});
+
+onBeforeUnmount(() => {
+  if (restartScheduleTimer !== undefined) {
+    window.clearInterval(restartScheduleTimer);
   }
 });
 
@@ -186,7 +292,65 @@ function refreshAll() {
           </dd>
         </dl>
       </section>
+
     </template>
+
+    <section v-if="isDesktop" class="panel" aria-labelledby="router-restart-heading">
+      <div class="panel-header">
+        <h2 id="router-restart-heading">Automatic FRITZ!Box restart</h2>
+        <span class="status-tag" :class="restartSchedule?.enabled ? 'warn' : 'neutral'">
+          {{ restartScheduleLoading ? "Loading..." : restartSchedule?.enabled ? "Scheduled" : "Off" }}
+        </span>
+      </div>
+      <p class="field-hint">
+        Restart the router on a recurring hourly schedule. This requires a FRITZ!Box user with configuration permission.
+        Keep the app running for the schedule to run. Closing the window keeps the app in the system tray when that setting is enabled.
+      </p>
+
+      <form class="form-grid router-restart-form" @submit.prevent="saveRouterRestartSchedule">
+        <label class="checkbox-row">
+          <input v-model="restartEnabledInput" type="checkbox" :disabled="restartScheduleSaving" />
+          <span>Enable automatic router restarts</span>
+        </label>
+        <div class="field">
+          <label for="router-restart-interval">Restart interval (hours)</label>
+          <input
+            id="router-restart-interval"
+            v-model.number="restartIntervalInput"
+            type="number"
+            min="1"
+            max="8760"
+            step="1"
+            :disabled="restartScheduleSaving"
+          />
+        </div>
+        <button type="submit" :disabled="restartScheduleSaving || restartScheduleLoading">
+          {{ restartScheduleSaving ? "Saving..." : "Save restart schedule" }}
+        </button>
+      </form>
+
+      <dl v-if="restartSchedule" class="meta-list">
+        <dt>Next restart</dt>
+        <dd class="tabular">{{ nextRestartText }}</dd>
+        <dt>Last confirmed restart</dt>
+        <dd class="tabular">{{ lastRestartText }}</dd>
+      </dl>
+
+      <div v-if="restartScheduleError" class="notice error" role="alert">
+        {{ restartScheduleError }}
+      </div>
+      <div v-else-if="restartSchedule?.lastError" class="notice error" role="alert">
+        Last restart attempt could not be confirmed: {{ restartSchedule.lastError }}
+      </div>
+      <div v-else-if="restartScheduleMessage" class="notice ok" role="status">
+        {{ restartScheduleMessage }}
+      </div>
+      <p class="field-hint">
+        The network will be unavailable while the router restarts. The first restart is scheduled after the selected interval.
+        If the app is closed at the scheduled time, that restart is skipped and the schedule resumes when you reopen the app.
+        Changing the interval resets the countdown.
+      </p>
+    </section>
 
     <!-- App Auto-Updater (Desktop only) -->
     <section v-if="isDesktop" class="panel" aria-labelledby="app-update-heading">
@@ -216,6 +380,10 @@ function refreshAll() {
           </button>
         </div>
       </div>
+
+      <p class="field-hint">
+        Updates currently come from Syntafin's original project. Installing an update replaces this standalone build with the upstream version.
+      </p>
 
       <div v-if="appUpdateError" class="notice error" role="alert" style="margin-bottom: 0">
         {{ appUpdateError }}

@@ -5,6 +5,7 @@ use reqwest::{Client, StatusCode};
 
 use crate::digest::DigestChallenge;
 use crate::error::{FritzError, Result};
+use crate::response::{read_body_bytes, read_body_text};
 use crate::{DeviceInfo, FritzConfig};
 
 pub struct Tr064Client {
@@ -104,7 +105,7 @@ impl Tr064Client {
         };
 
         let status = response.status();
-        let text = response.text().await?;
+        let text = read_body_text(response).await?;
 
         if status == StatusCode::UNAUTHORIZED {
             return Err(FritzError::AuthFailed(
@@ -190,7 +191,7 @@ impl Tr064Client {
         };
 
         let status = response.status();
-        let text = response.text().await?;
+        let text = read_body_text(response).await?;
         if !status.is_success() {
             return Err(FritzError::HttpStatus {
                 status: status.as_u16(),
@@ -283,7 +284,7 @@ impl Tr064Client {
             .to_lowercase();
 
         if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
+            let body = read_body_text(response).await.unwrap_or_default();
             return Err(FritzError::HttpStatus {
                 status: status.as_u16(),
                 body: body.chars().take(240).collect(),
@@ -293,11 +294,11 @@ impl Tr064Client {
         if content_type.contains("text/html") {
             return Err(FritzError::HttpStatus {
                 status: 404,
-                body: "FRITZ!Box lieferte HTML statt Audio-Daten.".into(),
+                body: "FRITZ!Box returned HTML instead of audio data.".into(),
             });
         }
 
-        Ok(response.bytes().await?.to_vec())
+        Ok(read_body_bytes(response).await?)
     }
 }
 

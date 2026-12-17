@@ -2,14 +2,14 @@ use std::time::Duration;
 
 use md5::{Digest as _, Md5};
 use pbkdf2::pbkdf2_hmac;
-use reqwest::header::{CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, TRANSFER_ENCODING};
 use reqwest::Method;
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Sha256;
 
 use crate::error::{FritzError, Result};
+use crate::response::{read_body_bytes, read_body_text};
 use crate::FritzConfig;
 
 const INVALID_SID: &str = "0000000000000000";
@@ -84,7 +84,7 @@ impl AhaClient {
 
     pub async fn login(&self) -> Result<(String, String)> {
         let url = format!("{}/login_sid.lua?version=2", self.config.aha_base_url());
-        let initial_xml = read_aha_response_text(self.http.get(&url).send().await?).await?;
+        let initial_xml = read_body_text(self.http.get(&url).send().await?).await?;
         let info = parse_session_info(&initial_xml)?;
 
         if info.block_time > 0 {
@@ -113,7 +113,7 @@ impl AhaClient {
             ])
             .send()
             .await?;
-        let post_xml = read_aha_response_text(post_xml).await?;
+        let post_xml = read_body_text(post_xml).await?;
 
         let auth_info = parse_session_info(&post_xml)?;
         if auth_info.sid == INVALID_SID {
@@ -274,7 +274,7 @@ impl AhaClient {
             }
             let response = request.send().await?;
             let status = response.status();
-            let response_text = read_aha_response_text(response).await?;
+            let response_text = read_body_text(response).await?;
 
             if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
                 return Err(FritzError::AuthFailed(
@@ -322,7 +322,7 @@ impl AhaClient {
         );
         let resp = self.http.get(&url).send().await?;
         let status = resp.status();
-        let body = read_aha_response_text(resp).await?;
+        let body = read_body_text(resp).await?;
 
         if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
             return Err(FritzError::AuthFailed(
@@ -370,7 +370,7 @@ impl AhaClient {
 
         let resp = self.http.get(&url).send().await?;
         let status = resp.status();
-        let body = read_aha_response_text(resp).await?;
+        let body = read_body_text(resp).await?;
 
         if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
             return Err(FritzError::AuthFailed(
@@ -422,7 +422,7 @@ impl AhaClient {
 
         let resp = self.http.get(&url).send().await?;
         let status = resp.status();
-        let body = read_aha_response_text(resp).await?;
+        let body = read_body_text(resp).await?;
 
         if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
             return Err(FritzError::AuthFailed(
@@ -479,73 +479,15 @@ impl AhaClient {
             ));
         }
         if !status.is_success() {
-            let body = read_aha_response_text(resp).await.unwrap_or_default();
+            let body = read_body_text(resp).await.unwrap_or_default();
             return Err(FritzError::HttpStatus {
                 status: status.as_u16(),
                 body: body.chars().take(240).collect(),
             });
         }
 
-        Ok(read_aha_response_bytes(resp).await?)
+        Ok(read_body_bytes(resp).await?)
     }
-}
-
-/// Reads a FRITZ!Box WebUI response while tolerating its close-delimited HTTPS replies.
-/// Some FRITZ!OS builds close the TLS socket without sending `close_notify`. Rustls reports
-/// that as an unexpected EOF even when the complete HTTP body has already arrived. Only
-/// accept that specific EOF when HTTP explicitly delimits the body by closing the connection;
-/// all other transport errors remain errors, and the caller still parses/validates the body.
-async fn read_aha_response_bytes(mut response: Response) -> Result<Vec<u8>> {
-    let headers = response.headers().clone();
-    let connection_closes = headers
-        .get(CONNECTION)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(',')
-                .any(|token| token.trim().eq_ignore_ascii_case("close"))
-        });
-    let close_delimited = connection_closes
-        && !headers.contains_key(CONTENT_LENGTH)
-        && !headers.contains_key(TRANSFER_ENCODING);
-
-    let mut body = Vec::new();
-    loop {
-        match response.chunk().await {
-            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
-            Ok(None) => return Ok(body),
-            Err(error) => {
-                let is_missing_tls_close_notify = format!("{error:?}")
-                    .contains("peer closed connection without sending TLS close_notify");
-                if close_delimited && is_missing_tls_close_notify {
-                    return Ok(body);
-                }
-                return Err(FritzError::Http(error));
-            }
-        }
-    }
-}
-
-async fn read_aha_response_text(response: Response) -> Result<String> {
-    let content_type = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    let charset = content_type.as_deref().and_then(|value| {
-        value.split(';').skip(1).find_map(|parameter| {
-            let (name, label) = parameter.trim().split_once('=')?;
-            name.trim()
-                .eq_ignore_ascii_case("charset")
-                .then(|| label.trim().trim_matches('"'))
-        })
-    });
-    let encoding = charset
-        .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
-        .unwrap_or(encoding_rs::UTF_8);
-    let body = read_aha_response_bytes(response).await?;
-    let (text, _) = encoding.decode_with_bom_removal(&body);
-    Ok(text.into_owned())
 }
 
 fn json_scalar_string(value: &Value) -> Option<String> {

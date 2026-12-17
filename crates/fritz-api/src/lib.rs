@@ -4,6 +4,7 @@ pub mod digest;
 pub mod error;
 pub mod hosts;
 pub mod internet;
+mod response;
 pub mod system;
 pub mod telephony;
 pub mod tr064;

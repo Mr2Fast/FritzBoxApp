@@ -15,8 +15,11 @@ interface FilterListView {
   name: string;
   url: string;
   enabled: boolean | null;
-  status: string;
-  lastUpdated: string;
+  isReady: boolean | null;
+  entryCount: number | null;
+  lastUpdatedLabel: string;
+  statusLabel: string;
+  statusKind: "ok" | "warn" | "neutral";
 }
 
 interface DomainView {
@@ -40,6 +43,11 @@ const commentInput = ref("");
 const searchInput = ref("");
 const autoUpdateInput = ref(false);
 const intervalInput = ref("86400");
+const listNameInput = ref("");
+const listUrlInput = ref("");
+const editingUid = ref<string | null>(null);
+const editNameInput = ref("");
+const editUrlInput = ref("");
 
 function value(record: JsonRecord | null | undefined, key: string): unknown {
   if (!record) return undefined;
@@ -61,26 +69,17 @@ function stringValue(input: unknown): string {
   return typeof input === "string" || typeof input === "number" ? String(input) : "";
 }
 
+function numberOrNull(input: unknown): number | null {
+  if (input === null || input === undefined || input === "") return null;
+  const num = Number(input);
+  return Number.isFinite(num) ? num : null;
+}
+
 function boolValue(input: unknown): boolean | null {
   if (typeof input === "boolean") return input;
   if (input === 1 || input === "1" || input === "true") return true;
   if (input === 0 || input === "0" || input === "false") return false;
   return null;
-}
-
-function normalizedListStatus(input: unknown): string {
-  const status = stringValue(input).trim().toLowerCase();
-  const labels: Record<string, string> = {
-    ok: "Ready",
-    ready: "Ready",
-    active: "Active",
-    success: "Ready",
-    updated: "Updated",
-    error: "Error",
-    failed: "Update failed",
-    update_failed: "Update failed",
-  };
-  return labels[status] || "";
 }
 
 function formatUpdatedAt(input: unknown): string {
@@ -95,23 +94,81 @@ function formatUpdatedAt(input: unknown): string {
     : new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+/** Maps a filter list item's live update state (observed on FRITZ!OS 8.x) to a UI label. */
+function listStatusInfo(item: JsonRecord): { label: string; kind: "ok" | "warn" | "neutral"; lastUpdated: string } {
+  const latestUpdate = objectValue(value(item, "latestUpdate"));
+  const statusObject = objectValue(value(item, "status"));
+  const rawState = stringValue(latestUpdate && value(latestUpdate, "status")).trim().toLowerCase();
+  const isReady = boolValue(statusObject && value(statusObject, "isReady"));
+  const lastUpdated = formatUpdatedAt(
+    (latestUpdate && value(latestUpdate, "timestamp")) ??
+      (statusObject && value(statusObject, "lastSuccessfulUpdateTimestamp")),
+  );
+
+  if (rawState === "inprogress" || rawState === "updating") {
+    return { label: "Updating…", kind: "neutral", lastUpdated };
+  }
+  if (rawState === "initial" || rawState === "pending" || rawState === "") {
+    const ready = isReady === true;
+    return {
+      label: ready ? "Ready" : "Pending",
+      kind: ready ? "ok" : "neutral",
+      lastUpdated,
+    };
+  }
+  if (rawState === "error" || rawState === "failed") {
+    const errorObject = objectValue(latestUpdate && value(latestUpdate, "error"));
+    const code = numberOrNull(errorObject && value(errorObject, "code"));
+    return {
+      label: code ? `Update failed (${code})` : "Update failed",
+      kind: "warn",
+      lastUpdated,
+    };
+  }
+  if (rawState === "ok" || rawState === "ready" || rawState === "success") {
+    return { label: "Ready", kind: "ok", lastUpdated };
+  }
+  // Unknown state: fall back to readiness.
+  return { label: isReady === null ? "Unknown" : isReady ? "Ready" : "Not ready", kind: "neutral", lastUpdated };
+}
+
 const settings = computed(() => snapshot.value?.settings || {});
 const filterEnabled = computed(() => boolValue(value(settings.value, "enabled")));
 const automaticUpdate = computed(() => objectValue(value(settings.value, "automaticUpdate")));
 const autoUpdateEnabled = computed(() => boolValue(value(automaticUpdate.value, "enabled")));
 const updateInterval = computed(() => stringValue(value(automaticUpdate.value, "interval")));
 
+const dnsQueryStats = computed(() => {
+  const statistics = objectValue(value(settings.value, "statistics"));
+  const counts = objectValue(statistics && value(statistics, "dnsQueryCount")) || {};
+  return {
+    total: numberOrNull(value(counts, "total")),
+    blocked: numberOrNull(value(counts, "blocked")),
+  };
+});
+
+const blockedPercent = computed(() => {
+  const { total, blocked } = dnsQueryStats.value;
+  if (total === null || blocked === null || total <= 0) return null;
+  return Math.round((blocked / total) * 1000) / 10;
+});
+
 const filterLists = computed<FilterListView[]>(() => {
   const source = value(settings.value, "filterlists") ?? value(settings.value, "filterLists");
   return arrayValue(source).map((raw, index) => {
     const item = objectValue(raw) || {};
+    const statusInfo = listStatusInfo(item);
+    const statusObject = objectValue(value(item, "status"));
     return {
       id: stringValue(value(item, "UID") ?? value(item, "uid")) || String(index),
       name: stringValue(value(item, "name")) || `Filter list ${index + 1}`,
       url: stringValue(value(item, "url")),
       enabled: boolValue(value(item, "enabled")),
-      status: normalizedListStatus(value(item, "status") ?? value(item, "state")),
-      lastUpdated: formatUpdatedAt(value(item, "lastUpdated") ?? value(item, "lastUpdate")),
+      isReady: boolValue(statusObject && value(statusObject, "isReady")),
+      entryCount: numberOrNull(statusObject && value(statusObject, "entryCount")),
+      lastUpdatedLabel: statusInfo.lastUpdated,
+      statusLabel: statusInfo.label,
+      statusKind: statusInfo.kind,
     };
   });
 });
@@ -146,12 +203,6 @@ const intervalLabel = computed(() => {
     "86400": "Daily",
     "604800": "Weekly",
     "2592000": "Monthly",
-    "8h": "Every 8 hours",
-    eightHours: "Every 8 hours",
-    daily: "Daily",
-    weekly: "Weekly",
-    monthly: "Monthly",
-    never: "Never",
   };
   return labels[updateInterval.value] || updateInterval.value || "Not reported";
 });
@@ -171,6 +222,18 @@ async function refresh() {
     error.value = String(reason);
   } finally {
     loading.value = false;
+  }
+}
+
+async function openRouterSettings() {
+  saving.value = true;
+  error.value = null;
+  try {
+    await callBackend("open_router_page", { url: routerUrl.value });
+  } catch (reason) {
+    error.value = String(reason);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -252,6 +315,96 @@ async function removeDomain(entry: DomainView) {
   }
 }
 
+async function addList() {
+  const name = listNameInput.value.trim();
+  const url = listUrlInput.value.trim();
+  if (!name || !url) return;
+  saving.value = true;
+  error.value = null;
+  actionMessage.value = null;
+  try {
+    await callBackend("create_dns_filter_list", { name, url });
+    listNameInput.value = "";
+    listUrlInput.value = "";
+    await refresh();
+    actionMessage.value = `Added filter list "${name}". The FRITZ!Box fetches it automatically.`;
+  } catch (reason) {
+    error.value = String(reason);
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function toggleListEnabled(entry: FilterListView) {
+  if (!entry.id || entry.enabled === null) return;
+  saving.value = true;
+  error.value = null;
+  actionMessage.value = null;
+  try {
+    await callBackend("set_dns_filter_list_enabled", { uid: entry.id, enabled: !entry.enabled });
+    await refresh();
+    actionMessage.value = entry.enabled
+      ? `Filter list "${entry.name}" was disabled.`
+      : `Filter list "${entry.name}" was enabled.`;
+  } catch (reason) {
+    error.value = String(reason);
+  } finally {
+    saving.value = false;
+  }
+}
+
+function startEditList(entry: FilterListView) {
+  editingUid.value = entry.id;
+  editNameInput.value = entry.name;
+  editUrlInput.value = entry.url;
+}
+
+function cancelEditList() {
+  editingUid.value = null;
+  editNameInput.value = "";
+  editUrlInput.value = "";
+}
+
+async function saveListEdit(entry: FilterListView) {
+  const name = editNameInput.value.trim();
+  const url = editUrlInput.value.trim();
+  if (!entry.id || !name || !url) return;
+  saving.value = true;
+  error.value = null;
+  actionMessage.value = null;
+  try {
+    await callBackend("update_dns_filter_list", { uid: entry.id, name, url });
+    cancelEditList();
+    await refresh();
+    actionMessage.value = `Filter list "${name}" was updated.`;
+  } catch (reason) {
+    error.value = String(reason);
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function removeList(entry: FilterListView) {
+  if (!entry.id) {
+    error.value = "The router did not provide an ID for this list. Refresh and try again.";
+    return;
+  }
+  if (!window.confirm(`Remove filter list "${entry.name}"?`)) return;
+  saving.value = true;
+  error.value = null;
+  actionMessage.value = null;
+  try {
+    await callBackend("remove_dns_filter_list", { uid: entry.id });
+    cancelEditList();
+    await refresh();
+    actionMessage.value = `Filter list "${entry.name}" was removed.`;
+  } catch (reason) {
+    error.value = String(reason);
+  } finally {
+    saving.value = false;
+  }
+}
+
 onMounted(refresh);
 </script>
 
@@ -260,7 +413,7 @@ onMounted(refresh);
     <header class="view-header">
       <div>
         <h1>DNS ad blocking</h1>
-        <p>Manage the FRITZ!Box DNS filter and domain exceptions for your network.</p>
+        <p>Manage the FRITZ!Box DNS filter, its lists and domain exceptions for your network.</p>
       </div>
       <button type="button" :disabled="loading || saving" @click="refresh">
         {{ loading ? "Refreshing..." : "Refresh" }}
@@ -284,7 +437,7 @@ onMounted(refresh);
         <div class="panel-header">
           <h2 id="filter-status-heading">DNS filter</h2>
           <span class="status-tag" :class="filterEnabled ? 'ok' : 'neutral'">
-            {{ filterEnabled ? "Enabled" : filterEnabled === false ? "Disabled" : "Status unavailable" }}
+            {{ filterEnabled === null ? "Status unavailable" : filterEnabled ? "Enabled" : "Disabled" }}
           </span>
         </div>
         <p class="field-hint">
@@ -300,10 +453,26 @@ onMounted(refresh);
           >
             {{ saving ? "Saving..." : filterEnabled ? "Turn off DNS filtering" : "Turn on DNS filtering" }}
           </button>
-          <a class="button-link" :href="routerUrl" target="_blank" rel="noopener noreferrer">
+          <button type="button" :disabled="saving || loading" @click="openRouterSettings">
             Open FRITZ!Box settings
-          </a>
+          </button>
         </div>
+      </section>
+
+      <section class="panel" aria-labelledby="dns-stats-heading">
+        <div class="panel-header">
+          <h2 id="dns-stats-heading">Filter statistics</h2>
+          <span v-if="blockedPercent !== null" class="status-tag ok">{{ blockedPercent }}% blocked</span>
+        </div>
+        <dl class="meta-list dns-stats-grid">
+          <dt>DNS queries seen</dt>
+          <dd class="tabular">{{ dnsQueryStats.total ?? "Not reported" }}</dd>
+          <dt>Queries blocked by filter lists</dt>
+          <dd class="tabular">{{ dnsQueryStats.blocked ?? "Not reported" }}</dd>
+        </dl>
+        <p class="field-hint">
+          Counts all DNS queries the FRITZ!Box has answered since the last restart, including devices using other DNS servers.
+        </p>
       </section>
 
       <section class="panel" aria-labelledby="filter-lists-heading">
@@ -311,27 +480,72 @@ onMounted(refresh);
           <h2 id="filter-lists-heading">Filter lists</h2>
           <span class="status-tag neutral">{{ filterLists.length }} configured</span>
         </div>
-        <p v-if="filterLists.length === 0" class="empty-state">No filter lists were reported by the router.</p>
+        <p class="field-hint">
+          Each list is a blocklist the FRITZ!Box downloads and refreshes automatically. Add, rename or remove lists here — no need to open the router UI.
+        </p>
+
+        <form class="dns-list-form" @submit.prevent="addList">
+          <div class="field">
+            <label for="dns-list-name">Name</label>
+            <input id="dns-list-name" v-model="listNameInput" type="text" maxlength="120" placeholder="AdBlock list" autocomplete="off" required />
+          </div>
+          <div class="field">
+            <label for="dns-list-url">List URL</label>
+            <input id="dns-list-url" v-model="listUrlInput" type="text" maxlength="500" placeholder="https://example.com/blocklist.txt" autocomplete="off" required />
+          </div>
+          <button type="submit" class="primary" :disabled="saving || !listNameInput.trim() || !listUrlInput.trim()">
+            {{ saving ? "Saving..." : "Add list" }}
+          </button>
+        </form>
+
+        <p v-if="filterLists.length === 0" class="empty-state">No filter lists have been added yet.</p>
         <div v-else class="table-wrap">
           <table class="data-table">
             <thead>
-              <tr><th>Name</th><th>List URL</th><th>Status</th><th>Last updated</th></tr>
+              <tr><th>Name</th><th>List URL</th><th>Status</th><th>Last updated</th><th></th></tr>
             </thead>
             <tbody>
-              <tr v-for="list in filterLists" :key="list.id">
-                <td>{{ list.name }}</td>
-                <td class="break-all">{{ list.url || "Not reported" }}</td>
-                <td>
-                  <span v-if="list.enabled !== null" class="status-tag" :class="list.enabled ? 'ok' : 'neutral'">
-                    {{ list.enabled ? "Enabled" : "Disabled" }}
-                  </span>
-                  <span v-else>{{ list.status || "Configured" }}</span>
-                </td>
-                <td>{{ list.lastUpdated }}</td>
-              </tr>
+              <template v-for="list in filterLists" :key="list.id || list.name">
+                <tr v-if="editingUid !== list.id">
+                  <td>{{ list.name }}</td>
+                  <td class="break-all">{{ list.url || "Not reported" }}</td>
+                  <td>
+                    <span class="status-tag" :class="list.statusKind">{{ list.statusLabel }}</span>
+                    <span v-if="list.entryCount !== null && list.entryCount > 0" class="tabular muted-hint"> · {{ list.entryCount }} entries</span>
+                  </td>
+                  <td>{{ list.lastUpdatedLabel }}</td>
+                  <td class="actions-cell">
+                    <button
+                      v-if="list.enabled !== null"
+                      type="button"
+                      class="small"
+                      :disabled="saving || !list.id"
+                      @click="toggleListEnabled(list)"
+                    >
+                      {{ list.enabled ? "Disable" : "Enable" }}
+                    </button>
+                    <button v-if="list.id" type="button" class="small" :disabled="saving" @click="startEditList(list)">Edit</button>
+                    <button v-if="list.id" type="button" class="small" :disabled="saving" @click="removeList(list)">Remove</button>
+                  </td>
+                </tr>
+                <tr v-else class="dns-edit-row">
+                  <td>
+                    <input v-model="editNameInput" type="text" maxlength="120" aria-label="Filter list name" />
+                  </td>
+                  <td>
+                    <input v-model="editUrlInput" type="text" maxlength="500" aria-label="Filter list URL" class="break-all-input" />
+                  </td>
+                  <td colspan="2"></td>
+                  <td class="actions-cell">
+                    <button type="button" class="small primary" :disabled="saving || !editNameInput.trim() || !editUrlInput.trim()" @click="saveListEdit(list)">Save</button>
+                    <button type="button" class="small" :disabled="saving" @click="cancelEditList()">Cancel</button>
+                  </td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>
+
         <form v-if="automaticUpdate" class="dns-update-form" @submit.prevent="saveAutoUpdate">
           <label class="checkbox-row">
             <input v-model="autoUpdateInput" type="checkbox" />
@@ -357,9 +571,6 @@ onMounted(refresh);
           <dt>Update interval</dt>
           <dd>{{ intervalLabel }}</dd>
         </dl>
-        <p class="field-hint dns-note">
-          Add or edit filter lists and run a manual update in the FRITZ!Box settings.
-        </p>
       </section>
 
       <section class="panel" aria-labelledby="domain-exceptions-heading">
@@ -437,44 +648,37 @@ onMounted(refresh);
 .dns-update-form .field {
   min-width: 180px;
 }
-.dns-note {
-  margin: 0.9rem 0 0;
+.dns-stats-grid dt {
+  color: var(--text-muted, inherit);
 }
-.dns-domain-form {
+.dns-list-form {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(160px, 0.65fr) minmax(180px, 1fr) auto;
+  grid-template-columns: minmax(160px, 1fr) minmax(240px, 2fr) auto;
   align-items: end;
   gap: 0.75rem;
   margin: 1rem 0;
 }
-.dns-domain-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  margin: 0.8rem 0;
+.dns-edit-row input {
+  width: 100%;
 }
-.dns-domain-toolbar input {
-  width: min(100%, 340px);
+.break-all-input {
+  overflow-wrap: anywhere;
+}
+.actions-cell {
+  white-space: nowrap;
+}
+.muted-hint {
+  color: var(--text-muted, inherit);
+  font-size: 0.85rem;
 }
 .break-all {
   overflow-wrap: anywhere;
 }
-.button-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
-  padding: 0.45rem 0.95rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--text);
-  font-size: 0.9rem;
-  font-weight: 600;
-  text-decoration: none;
-}
-.button-link:hover {
-  background: var(--surface-subtle);
-}
 @media (max-width: 760px) {
   .dns-domain-form {
+    grid-template-columns: 1fr;
+  }
+  .dns-list-form {
     grid-template-columns: 1fr;
   }
 }

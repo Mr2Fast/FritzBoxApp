@@ -811,6 +811,204 @@ async fn remove_dns_filter_domain(
     }
 }
 
+#[tauri::command]
+async fn create_dns_filter_list(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    url: String,
+) -> Result<String, String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            name: &'a str,
+            url: &'a str,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/lists",
+            &Body { name: &name, url: &url },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client.create_dns_filter_list_with_sid(&sid, &name, &url).await {
+        Ok(uid) => Ok(uid),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .create_dns_filter_list_with_sid(&new_sid, &name, &url)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn update_dns_filter_list(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    uid: String,
+    name: String,
+    url: String,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            uid: &'a str,
+            name: &'a str,
+            url: &'a str,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/lists/update",
+            &Body { uid: &uid, name: &name, url: &url },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client.update_dns_filter_list_with_sid(&sid, &uid, &name, &url).await {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .update_dns_filter_list_with_sid(&new_sid, &uid, &name, &url)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn set_dns_filter_list_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    uid: String,
+    enabled: bool,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            uid: &'a str,
+            enabled: bool,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/lists/enabled",
+            &Body { uid: &uid, enabled },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client
+        .set_dns_filter_list_enabled_with_sid(&sid, &uid, enabled)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .set_dns_filter_list_enabled_with_sid(&new_sid, &uid, enabled)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn remove_dns_filter_list(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    uid: String,
+) -> Result<(), String> {
+    if let Some((base, token)) = load_live_proxy_config(&app) {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            uid: &'a str,
+        }
+        return collector_post_json(
+            &base,
+            &token,
+            "/api/dnsfilter/lists/remove",
+            &Body { uid: &uid },
+        )
+        .await;
+    }
+    let config = build_saved_config(&app)?;
+    let client = AhaClient::new(config).map_err(|error| error.to_string())?;
+    let sid = get_or_login_aha_sid(&client, &state).await?;
+    match client.remove_dns_filter_list_with_sid(&sid, &uid).await {
+        Ok(()) => Ok(()),
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = client.login().await.map_err(|error| error.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            client
+                .remove_dns_filter_list_with_sid(&new_sid, &uid)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn open_with_default_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let mut command = std::process::Command::new("rundll32");
+    #[cfg(target_os = "windows")]
+    command.args(["url.dll,FileProtocolHandler", url]);
+
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "macos")]
+    command.arg(url);
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    command.arg(url);
+
+    command
+        .spawn()
+        .map_err(|error| format!("Could not open the FRITZ!Box page: {error}"))?;
+    Ok(())
+}
+
+/// Opens the FRITZ!Box web interface in the system's default browser.
+#[tauri::command]
+fn open_router_page(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err(
+            "The FRITZ!Box address must start with http:// or https://.".into(),
+        );
+    }
+    open_with_default_browser(&trimmed)
+}
+
 async fn get_or_login_aha_sid(client: &AhaClient, state: &AppState) -> Result<String, String> {
     if let Ok(guard) = state.aha_sid.lock() {
         if let Some(sid) = guard.as_ref() {
@@ -1911,6 +2109,11 @@ pub fn run() {
             set_dns_filter_auto_update,
             upsert_dns_filter_domain,
             remove_dns_filter_domain,
+            create_dns_filter_list,
+            update_dns_filter_list,
+            set_dns_filter_list_enabled,
+            remove_dns_filter_list,
+            open_router_page,
             get_smart_home_devices,
             set_smart_home_switch,
             set_smart_home_target_temp,

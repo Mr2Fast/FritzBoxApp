@@ -14,7 +14,7 @@ The original application was created by [Syntafin](https://github.com/syntafin).
 - **Home network and Wi-Fi:** Known and active devices, search and filters, Wake-on-LAN, controls for the 2.4 GHz, 5 GHz, and guest Wi-Fi networks, and a scannable Wi-Fi QR code.
 - **Smart Home:** Device cards for DECT ULE, HAN-FUN, and Zigbee devices, with controls and readings for switch state, temperature, current power, total energy, line voltage, and battery level where supported.
 - **Telephony:** Live call notifications through the optional Call Monitor (port `1012`), searchable call history, phone book, and answering-machine messages with playback and message management.
-- **DNS ad blocking:** View and control the FRITZ!Box DNS filter, its automatic update schedule, and allowed or blocked domain exceptions. The FRITZ!Box web interface remains the place to manage filter lists.
+- **DNS ad blocking:** Manage the FRITZ!Box DNS filter entirely in the app: enable or disable filtering, add, rename, enable/disable, or remove blocklist URLs (the box fetches them automatically), set the automatic update interval, review query statistics, and maintain allowed/blocked domain exceptions.
 - **System:** FRITZ!Box information, FRITZ!OS update status, searchable event log, and an optional recurring router restart schedule in hours. Scheduled restarts are off by default and require a FRITZ!Box user with configuration permission.
 - **Application monitoring:** Per-application traffic and change tracking, with local history and optional desktop notifications.
 - **Desktop integration:** System tray, Windows startup option, password storage in the Windows Credential Manager through `keyring`, and light or dark appearance based on the system setting.

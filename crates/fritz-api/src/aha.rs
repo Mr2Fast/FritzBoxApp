@@ -253,6 +253,74 @@ impl AhaClient {
         Ok(())
     }
 
+    /// Creates a DNS filter list on the FRITZ!Box and returns its UID (e.g. `filterlist3`).
+    /// The box starts fetching the list automatically after creation.
+    pub async fn create_dns_filter_list_with_sid(
+        &self,
+        sid: &str,
+        name: &str,
+        url: &str,
+    ) -> Result<String> {
+        let name = normalize_dns_filter_name(name)?;
+        let url = validate_dns_filter_url(url)?;
+        let created = self
+            .dns_filter_request_with_sid(
+                sid,
+                Method::POST,
+                "/filterlists",
+                Some(json!({ "name": name, "url": url })),
+            )
+            .await?;
+        extract_dns_list_uid(&created)
+    }
+
+    /// Updates the name and source URL of an existing DNS filter list.
+    pub async fn update_dns_filter_list_with_sid(
+        &self,
+        sid: &str,
+        uid: &str,
+        name: &str,
+        url: &str,
+    ) -> Result<()> {
+        validate_dns_uid(uid)?;
+        let name = normalize_dns_filter_name(name)?;
+        let url = validate_dns_filter_url(url)?;
+        self.dns_filter_request_with_sid(
+            sid,
+            Method::PUT,
+            &format!("/filterlists/{uid}"),
+            Some(json!({ "name": name, "url": url })),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Enables or disables a single DNS filter list.
+    pub async fn set_dns_filter_list_enabled_with_sid(
+        &self,
+        sid: &str,
+        uid: &str,
+        enabled: bool,
+    ) -> Result<()> {
+        validate_dns_uid(uid)?;
+        self.dns_filter_request_with_sid(
+            sid,
+            Method::PUT,
+            &format!("/filterlists/{uid}"),
+            Some(json!({ "enabled": enabled })),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Removes a DNS filter list from the FRITZ!Box.
+    pub async fn remove_dns_filter_list_with_sid(&self, sid: &str, uid: &str) -> Result<()> {
+        validate_dns_uid(uid)?;
+        self.dns_filter_request_with_sid(sid, Method::DELETE, &format!("/filterlists/{uid}"), None)
+            .await?;
+        Ok(())
+    }
+
     async fn dns_filter_request_with_sid(
         &self,
         sid: &str,
@@ -545,6 +613,50 @@ fn normalize_dns_domain(input: &str) -> Result<String> {
     Ok(domain)
 }
 
+/// Extracts the UID of a newly created DNS filter list/domain from an
+/// `{ "newUids": [ { "newUid": ... } ] }` response.
+fn extract_dns_list_uid(value: &Value) -> Result<String> {
+    let uid = value
+        .get("newUids")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first())
+        .and_then(|item| item.get("newUid"))
+        .and_then(json_scalar_string)
+        .ok_or_else(|| {
+            FritzError::Xml("FRITZ!Box did not return a UID for the new DNS filter entry.".into())
+        })?;
+    validate_dns_uid(&uid)?;
+    Ok(uid)
+}
+
+fn normalize_dns_filter_name(input: &str) -> Result<String> {
+    let name = input.trim();
+    if name.is_empty() || name.chars().count() > 120 {
+        return Err(FritzError::InvalidConfig(
+            "Enter a list name of up to 120 characters.".into(),
+        ));
+    }
+    Ok(name.into())
+}
+
+fn validate_dns_filter_url(input: &str) -> Result<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.len() > 500 {
+        return Err(FritzError::InvalidConfig(
+            "Enter a valid list URL of up to 500 characters.".into(),
+        ));
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| FritzError::InvalidConfig(
+        "Enter a complete list URL, such as https://example.com/blocklist.txt.".into(),
+    ))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(FritzError::InvalidConfig(
+            "The list URL must start with http:// or https:// and include a host name.".into(),
+        ));
+    }
+    Ok(trimmed.into())
+}
+
 fn parse_device_list_infos(xml: &str) -> Result<Vec<SmartHomeDevice>> {
     let doc = roxmltree::Document::parse(xml)
         .map_err(|e| FritzError::Xml(format!("Invalid AHA device list: {e}")))?;
@@ -804,5 +916,31 @@ mod tests {
         assert!((d.power_watts.unwrap() - 42.35).abs() < 0.01);
         assert!((d.energy_kwh.unwrap() - 125.43).abs() < 0.01);
         assert!((d.voltage_volts.unwrap() - 231.5).abs() < 0.1);
+    }
+
+    #[test]
+    fn validates_dns_filter_list_name_and_url() {
+        assert_eq!(
+            normalize_dns_filter_name("  AdBlock List  ").unwrap(),
+            "AdBlock List"
+        );
+        assert!(normalize_dns_filter_name("   ").is_err());
+
+        assert!(validate_dns_filter_url("https://example.com/list.txt").is_ok());
+        assert!(validate_dns_filter_url("http://fritz.box/lists/hosts.conf").is_ok());
+        assert!(validate_dns_filter_url("").is_err());
+        assert!(validate_dns_filter_url("ftp://example.com/list.txt").is_err());
+        assert!(validate_dns_filter_url("not a url at all!").is_err());
+    }
+
+    #[test]
+    fn extracts_uid_from_new_uids_response() {
+        let sample = json!({
+            "newUids": [{ "newUid": "filterlist7", "path": "dnsfilter/filterlists" }]
+        });
+        assert_eq!(extract_dns_list_uid(&sample).unwrap(), "filterlist7");
+
+        let empty = json!({});
+        assert!(extract_dns_list_uid(&empty).is_err());
     }
 }

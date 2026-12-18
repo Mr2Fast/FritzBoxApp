@@ -193,6 +193,26 @@ export async function callBackend<T>(
         method: "POST",
         body: { uid: a.uid },
       });
+    case "create_dns_filter_list":
+      return webFetch<T>("/api/dnsfilter/lists", {
+        method: "POST",
+        body: { name: a.name, url: a.url },
+      });
+    case "update_dns_filter_list":
+      return webFetch<T>("/api/dnsfilter/lists/update", {
+        method: "POST",
+        body: { uid: a.uid, name: a.name, url: a.url },
+      });
+    case "set_dns_filter_list_enabled":
+      return webFetch<T>("/api/dnsfilter/lists/enabled", {
+        method: "POST",
+        body: { uid: a.uid, enabled: a.enabled },
+      });
+    case "remove_dns_filter_list":
+      return webFetch<T>("/api/dnsfilter/lists/remove", {
+        method: "POST",
+        body: { uid: a.uid },
+      });
     case "set_smart_home_switch":
       return webFetch<T>("/api/smarthome/switch", {
         method: "POST",

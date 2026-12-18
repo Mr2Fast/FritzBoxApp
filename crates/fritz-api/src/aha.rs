@@ -14,6 +14,36 @@ use crate::FritzConfig;
 
 const INVALID_SID: &str = "0000000000000000";
 
+/// Reads a guest WLAN field from the `data.lua` JSON. FRITZ!OS reports most guest settings as
+/// JSON strings; booleans and numbers are normalised to "1"/"0" strings as well so the form
+/// always receives the shape the settings page expects.
+fn guest_field(value: &Value, key: &str, default: &str) -> String {
+    match value.get(key) {
+        Some(Value::String(text)) if !text.is_empty() => text.clone(),
+        Some(Value::Bool(flag)) => if *flag { "1".to_string() } else { "0".to_string() },
+        Some(Value::Number(number)) => number.to_string(),
+        _ => default.to_string(),
+    }
+}
+
+/// Builds a passphrase for a guest network that has never been configured. FRITZ!OS rejects an
+/// empty passphrase when the guest WLAN is enabled in private mode, so a value is required.
+fn generate_guest_passphrase() -> String {
+    const ALPHABET: &[u8] = b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut state = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0x9e37_79b9_7f4a_7c15);
+    let mut text = String::new();
+    for _ in 0..12 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        text.push(ALPHABET[((state >> 33) as usize) % ALPHABET.len()] as char);
+    }
+    text
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SmartHomeDevice {
@@ -63,7 +93,7 @@ impl AhaClient {
         }
 
         let http = Client::builder()
-            .timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
             .danger_accept_invalid_certs(config.accept_invalid_certs)
             .build()?;
 
@@ -135,6 +165,117 @@ impl AhaClient {
             self.config.aha_base_url()
         );
         let _ = self.http.get(&url).send().await?;
+        Ok(())
+    }
+
+    /// Base URL of the legacy `data.lua` settings endpoint. Guest WLAN settings are only
+    /// reachable over plain HTTP on port 80; the HTTPS endpoint closes the TLS connection
+    /// without returning a body for this page.
+    fn guest_data_base_url(&self) -> String {
+        format!("http://{}", self.config.normalized_host())
+    }
+
+    async fn guest_data_request(&self, sid: &str, form: &[(&str, String)]) -> Result<String> {
+        let response = self
+            .http
+            .post(format!("{}/data.lua", self.guest_data_base_url()))
+            .header("Authorization", format!("AVM-SID {sid}"))
+            .header("Cache-Control", "no-cache")
+            .form(form)
+            .send()
+            .await?;
+        let status = response.status();
+        let body = read_body_text(response).await?;
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(FritzError::AuthFailed(
+                "The guest WLAN session has expired. Sign in again.".into(),
+            ));
+        }
+        if !status.is_success() {
+            return Err(FritzError::HttpStatus {
+                status: status.as_u16(),
+                body: body.chars().take(200).collect(),
+            });
+        }
+        Ok(body)
+    }
+
+    /// Reads the current guest WLAN configuration from the legacy `data.lua` page.
+    pub async fn get_guest_access_with_sid(&self, sid: &str) -> Result<Value> {
+        let body = self
+            .guest_data_request(
+                sid,
+                &[
+                    ("page", "wGuest".to_string()),
+                    ("sid", sid.to_string()),
+                    ("xhr", "1".to_string()),
+                ],
+            )
+            .await?;
+        let value: Value = serde_json::from_str(&body).map_err(|error| {
+            FritzError::Xml(format!(
+                "The FRITZ!Box returned an unreadable guest WLAN response: {error}"
+            ))
+        })?;
+        value
+            .get("data")
+            .and_then(|data| data.get("guestAccess"))
+            .cloned()
+            .ok_or_else(|| {
+                FritzError::Xml("The FRITZ!Box did not report guest WLAN settings.".into())
+            })
+    }
+
+    /// Enables or disables the guest WLAN through the legacy `data.lua` form. FRITZ!OS silently
+    /// ignores the TR-064 `SetEnable` action on the guest service, so the toggle has to travel
+    /// through the web settings page instead. The current configuration is read first so the
+    /// SSID, encryption and passphrase are preserved; a passphrase is generated when the guest
+    /// network has never been configured, because FRITZ!OS rejects an empty passphrase when the
+    /// guest WLAN is enabled in private mode.
+    pub async fn set_guest_wlan_enabled_with_sid(&self, sid: &str, enabled: bool) -> Result<()> {
+        let current = self.get_guest_access_with_sid(sid).await?;
+        let mut passphrase = guest_field(&current, "psk", "");
+        if enabled && passphrase.is_empty() {
+            passphrase = generate_guest_passphrase();
+        }
+
+        let form: Vec<(&str, String)> = vec![
+            ("page", "wGuest".to_string()),
+            ("isEnabled", if enabled { "1" } else { "0" }.to_string()),
+            ("apActive", guest_field(&current, "apActive", "1")),
+            ("apActiveScnd", guest_field(&current, "apActiveScnd", "1")),
+            ("ssid", guest_field(&current, "ssid", "Guest")),
+            ("mode", guest_field(&current, "mode", "1")),
+            ("protocol", guest_field(&current, "protocol", "26")),
+            ("protocolScnd", guest_field(&current, "protocolScnd", "54")),
+            ("encryption", guest_field(&current, "encryption", "3")),
+            ("psk", passphrase),
+            ("deviceName", guest_field(&current, "deviceName", "FRITZ!Box")),
+            ("isolated", guest_field(&current, "isolated", "1")),
+            ("guestGroupAccess", guest_field(&current, "guestGroupAccess", "0")),
+            ("timeout", guest_field(&current, "timeout", "30")),
+            ("isTimeoutActive", guest_field(&current, "isTimeoutActive", "0")),
+            ("notification", guest_field(&current, "notification", "0")),
+            ("notificationEnabled", guest_field(&current, "notificationEnabled", "0")),
+            ("lPEnabled", guest_field(&current, "lPEnabled", "0")),
+            ("timeoutNoForcedOff", guest_field(&current, "timeoutNoForcedOff", "0")),
+            ("lPRedirect", guest_field(&current, "lPRedirect", "0")),
+            ("lPReguire", guest_field(&current, "lPReguire", "0")),
+            ("lPImg", guest_field(&current, "lPImg", "0")),
+            ("isOWEEnabled", guest_field(&current, "isOWEEnabled", "0")),
+            ("apply", String::new()),
+            ("sid", sid.to_string()),
+            ("xhr", "1".to_string()),
+        ];
+
+        let body = self.guest_data_request(sid, &form).await?;
+        let value: Value = serde_json::from_str(&body).unwrap_or_default();
+        if value.get("ok").and_then(Value::as_bool) == Some(false) {
+            return Err(FritzError::Xml(format!(
+                "The FRITZ!Box rejected the guest WLAN change: {}",
+                body.chars().take(200).collect::<String>()
+            )));
+        }
         Ok(())
     }
 

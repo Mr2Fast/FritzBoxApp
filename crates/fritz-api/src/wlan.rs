@@ -89,6 +89,31 @@ impl Tr064Client {
             .await?;
         Ok(())
     }
+
+    /// Polls TR-064 until the requested WLAN interface reports the given enabled state.
+    /// FRITZ!OS applies guest changes asynchronously, so an immediate re-read after toggling can
+    /// still show the previous state. Returns the converged list, or the most recent list if the
+    /// state never settles within the allowed attempts.
+    pub async fn wait_for_wlan_enabled(
+        &self,
+        service_index: u8,
+        enabled: bool,
+        attempts: u8,
+    ) -> Result<Vec<WlanNetworkInfo>> {
+        let mut latest: Option<Vec<WlanNetworkInfo>> = None;
+        for _ in 0..attempts {
+            let list = self.get_wlan_networks().await?;
+            let converged = list
+                .iter()
+                .any(|network| network.service_index == service_index && network.enabled == enabled);
+            latest = Some(list);
+            if converged {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+        latest.ok_or_else(|| FritzError::Xml("No Wi-Fi configuration was found.".into()))
+    }
 }
 
 fn find_tag(xml: &str, tag: &str) -> Option<String> {

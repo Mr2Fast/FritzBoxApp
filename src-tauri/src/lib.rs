@@ -1380,11 +1380,50 @@ async fn get_wlan_networks(app: AppHandle) -> Result<Vec<WlanNetworkView>, Strin
 #[tauri::command]
 async fn set_wlan_enabled(
     app: AppHandle,
+    state: State<'_, AppState>,
     service_index: u8,
     enabled: bool,
 ) -> Result<Vec<WlanNetworkView>, String> {
     let config = build_saved_config(&app)?;
-    let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
+    let client = Tr064Client::new(config.clone()).map_err(|e| e.to_string())?;
+    let networks = client
+        .get_wlan_networks()
+        .await
+        .map_err(|e| e.to_string())?;
+    let guest_index = networks
+        .iter()
+        .find(|network| network.is_guest)
+        .map(|network| network.service_index);
+
+    if guest_index == Some(service_index) {
+        let aha = AhaClient::new(config).map_err(|e| e.to_string())?;
+        let sid = get_or_login_aha_sid(&aha, &state).await?;
+        match aha.set_guest_wlan_enabled_with_sid(&sid, enabled).await {
+            Ok(()) => {}
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = aha.login().await.map_err(|e| e.to_string())?;
+                if let Ok(mut guard) = state.aha_sid.lock() {
+                    *guard = Some(new_sid.clone());
+                }
+                aha.set_guest_wlan_enabled_with_sid(&new_sid, enabled)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+        let list = client
+            .wait_for_wlan_enabled(service_index, enabled, 6)
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(list
+            .into_iter()
+            .map(|info| {
+                let qr_svg = info.wifi_qr_payload.as_deref().and_then(render_qr_svg);
+                WlanNetworkView { info, qr_svg }
+            })
+            .collect());
+    }
+
     client
         .set_wlan_enabled(service_index, enabled)
         .await

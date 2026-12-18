@@ -12,6 +12,7 @@ pub struct WlanNetworkInfo {
     pub enabled: bool,
     pub ssid: String,
     pub channel: Option<String>,
+    pub band: Option<String>,
     pub passphrase: Option<String>,
     pub wifi_qr_payload: Option<String>,
 }
@@ -155,6 +156,14 @@ fn parse_wlan_network(
     let ssid = find_tag(info_xml, "NewSSID")
         .ok_or_else(|| FritzError::Xml("NewSSID is missing from the WLAN response.".into()))?;
     let channel = find_tag(info_xml, "NewChannel").filter(|c| c != "0");
+    // FRITZ!OS reports the radio band in MHz via the AVM extension field; map it to a
+    // human-readable label so the UI can show which band each network uses.
+    let band = find_tag(info_xml, "NewX_AVM-DE_FrequencyBand").and_then(|raw| match raw.as_str() {
+        "2400" => Some("2.4 GHz".to_string()),
+        "5000" => Some("5 GHz".to_string()),
+        "6000" => Some("6 GHz".to_string()),
+        _ => None,
+    });
 
     let passphrase = keys_xml.and_then(|xml| {
         find_tag(xml, "NewKeyPassphrase").or_else(|| find_tag(xml, "NewPreSharedKey"))
@@ -169,6 +178,7 @@ fn parse_wlan_network(
         enabled,
         ssid,
         channel,
+        band,
         passphrase,
         wifi_qr_payload,
     })
@@ -185,6 +195,7 @@ mod tests {
             <NewEnable>1</NewEnable>
             <NewSSID>FRITZ!Box Gastzugang</NewSSID>
             <NewChannel>6</NewChannel>
+            <NewX_AVM-DE_FrequencyBand>5000</NewX_AVM-DE_FrequencyBand>
           </u:GetInfoResponse></s:Body></s:Envelope>"#;
         let keys_xml = r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
           <s:Body><u:GetSecurityKeysResponse xmlns:u="urn:dslforum-org:service:WLANConfiguration:3">
@@ -197,6 +208,7 @@ mod tests {
         assert!(info.is_guest);
         assert_eq!(info.ssid, "FRITZ!Box Gastzugang");
         assert_eq!(info.channel.as_deref(), Some("6"));
+        assert_eq!(info.band.as_deref(), Some("5 GHz"));
         assert_eq!(info.passphrase.as_deref(), Some("geheim;123"));
         assert_eq!(
             info.wifi_qr_payload.as_deref(),

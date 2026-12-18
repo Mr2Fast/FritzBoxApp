@@ -148,6 +148,7 @@ export interface WlanNetworkInfo {
   enabled: boolean;
   ssid: string;
   channel: string | null;
+  band: string | null;
   passphrase: string | null;
   wifiQrPayload: string | null;
 }
@@ -208,6 +209,7 @@ export const useFritzStore = defineStore("fritz", {
     wlanNetworks: [] as WlanNetworkView[],
     wlanLoading: false,
     wlanSwitchingIndex: null as number | null,
+    guestWlanSaving: false,
     wlanError: null as string | null,
 
     deviceLog: [] as DeviceLogEntry[],
@@ -505,6 +507,22 @@ export const useFritzStore = defineStore("fritz", {
         this.wlanError = String(err);
       } finally {
         this.wlanSwitchingIndex = null;
+      }
+    },
+
+    async editGuestWlan(ssid: string, psk: string) {
+      this.guestWlanSaving = true;
+      this.wlanError = null;
+      try {
+        this.wlanNetworks = await callBackend<WlanNetworkView[]>("set_guest_wlan_details", {
+          ssid,
+          psk,
+        });
+      } catch (err) {
+        this.wlanError = String(err);
+        throw err;
+      } finally {
+        this.guestWlanSaving = false;
       }
     },
 

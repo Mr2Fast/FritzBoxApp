@@ -226,6 +226,59 @@ impl AhaClient {
             })
     }
 
+    /// Builds the complete guest WLAN settings form. FRITZ!OS expects every field, so the whole
+    /// current configuration is carried forward while the enabled flag, SSID and passphrase are
+    /// overridden; a partial submission would otherwise reset unrelated options.
+    fn guest_form<'a>(
+        sid: &'a str,
+        current: &'a Value,
+        enabled: bool,
+        ssid: &'a str,
+        psk: &'a str,
+    ) -> Vec<(&'a str, String)> {
+        vec![
+            ("page", "wGuest".to_string()),
+            ("isEnabled", if enabled { "1" } else { "0" }.to_string()),
+            ("apActive", guest_field(current, "apActive", "1")),
+            ("apActiveScnd", guest_field(current, "apActiveScnd", "1")),
+            ("ssid", ssid.to_string()),
+            ("mode", guest_field(current, "mode", "1")),
+            ("protocol", guest_field(current, "protocol", "26")),
+            ("protocolScnd", guest_field(current, "protocolScnd", "54")),
+            ("encryption", guest_field(current, "encryption", "3")),
+            ("psk", psk.to_string()),
+            ("deviceName", guest_field(current, "deviceName", "FRITZ!Box")),
+            ("isolated", guest_field(current, "isolated", "1")),
+            ("guestGroupAccess", guest_field(current, "guestGroupAccess", "0")),
+            ("timeout", guest_field(current, "timeout", "30")),
+            ("isTimeoutActive", guest_field(current, "isTimeoutActive", "0")),
+            ("notification", guest_field(current, "notification", "0")),
+            ("notificationEnabled", guest_field(current, "notificationEnabled", "0")),
+            ("lPEnabled", guest_field(current, "lPEnabled", "0")),
+            ("timeoutNoForcedOff", guest_field(current, "timeoutNoForcedOff", "0")),
+            ("lPRedirect", guest_field(current, "lPRedirect", "0")),
+            ("lPReguire", guest_field(current, "lPReguire", "0")),
+            ("lPImg", guest_field(current, "lPImg", "0")),
+            ("isOWEEnabled", guest_field(current, "isOWEEnabled", "0")),
+            ("apply", String::new()),
+            ("sid", sid.to_string()),
+            ("xhr", "1".to_string()),
+        ]
+    }
+
+    /// Submits a guest WLAN form and fails when FRITZ!OS reports `ok: false`.
+    async fn submit_guest_form(&self, sid: &str, form: &[(&str, String)]) -> Result<()> {
+        let body = self.guest_data_request(sid, form).await?;
+        let value: Value = serde_json::from_str(&body).unwrap_or_default();
+        if value.get("ok").and_then(Value::as_bool) == Some(false) {
+            return Err(FritzError::Xml(format!(
+                "The FRITZ!Box rejected the guest WLAN change: {}",
+                body.chars().take(200).collect::<String>()
+            )));
+        }
+        Ok(())
+    }
+
     /// Enables or disables the guest WLAN through the legacy `data.lua` form. FRITZ!OS silently
     /// ignores the TR-064 `SetEnable` action on the guest service, so the toggle has to travel
     /// through the web settings page instead. The current configuration is read first so the
@@ -238,45 +291,39 @@ impl AhaClient {
         if enabled && passphrase.is_empty() {
             passphrase = generate_guest_passphrase();
         }
+        let ssid = guest_field(&current, "ssid", "Guest");
+        let form = Self::guest_form(sid, &current, enabled, &ssid, &passphrase);
+        self.submit_guest_form(sid, &form).await
+    }
 
-        let form: Vec<(&str, String)> = vec![
-            ("page", "wGuest".to_string()),
-            ("isEnabled", if enabled { "1" } else { "0" }.to_string()),
-            ("apActive", guest_field(&current, "apActive", "1")),
-            ("apActiveScnd", guest_field(&current, "apActiveScnd", "1")),
-            ("ssid", guest_field(&current, "ssid", "Guest")),
-            ("mode", guest_field(&current, "mode", "1")),
-            ("protocol", guest_field(&current, "protocol", "26")),
-            ("protocolScnd", guest_field(&current, "protocolScnd", "54")),
-            ("encryption", guest_field(&current, "encryption", "3")),
-            ("psk", passphrase),
-            ("deviceName", guest_field(&current, "deviceName", "FRITZ!Box")),
-            ("isolated", guest_field(&current, "isolated", "1")),
-            ("guestGroupAccess", guest_field(&current, "guestGroupAccess", "0")),
-            ("timeout", guest_field(&current, "timeout", "30")),
-            ("isTimeoutActive", guest_field(&current, "isTimeoutActive", "0")),
-            ("notification", guest_field(&current, "notification", "0")),
-            ("notificationEnabled", guest_field(&current, "notificationEnabled", "0")),
-            ("lPEnabled", guest_field(&current, "lPEnabled", "0")),
-            ("timeoutNoForcedOff", guest_field(&current, "timeoutNoForcedOff", "0")),
-            ("lPRedirect", guest_field(&current, "lPRedirect", "0")),
-            ("lPReguire", guest_field(&current, "lPReguire", "0")),
-            ("lPImg", guest_field(&current, "lPImg", "0")),
-            ("isOWEEnabled", guest_field(&current, "isOWEEnabled", "0")),
-            ("apply", String::new()),
-            ("sid", sid.to_string()),
-            ("xhr", "1".to_string()),
-        ];
-
-        let body = self.guest_data_request(sid, &form).await?;
-        let value: Value = serde_json::from_str(&body).unwrap_or_default();
-        if value.get("ok").and_then(Value::as_bool) == Some(false) {
-            return Err(FritzError::Xml(format!(
-                "The FRITZ!Box rejected the guest WLAN change: {}",
-                body.chars().take(200).collect::<String>()
-            )));
+    /// Renames the guest WLAN and/or replaces its passphrase. The enabled state and every other
+    /// setting are carried over from the current configuration so unrelated options survive.
+    pub async fn set_guest_wlan_details_with_sid(
+        &self,
+        sid: &str,
+        ssid: &str,
+        psk: &str,
+    ) -> Result<()> {
+        let ssid = ssid.trim();
+        if ssid.is_empty() {
+            return Err(FritzError::InvalidConfig(
+                "The guest Wi-Fi name cannot be empty.".into(),
+            ));
         }
-        Ok(())
+        if ssid.chars().count() > 32 {
+            return Err(FritzError::InvalidConfig(
+                "The guest Wi-Fi name is limited to 32 characters.".into(),
+            ));
+        }
+        if psk.chars().count() < 8 {
+            return Err(FritzError::InvalidConfig(
+                "The guest Wi-Fi password needs at least 8 characters.".into(),
+            ));
+        }
+        let current = self.get_guest_access_with_sid(sid).await?;
+        let enabled = guest_field(&current, "isEnabled", "1") == "1";
+        let form = Self::guest_form(sid, &current, enabled, ssid, psk);
+        self.submit_guest_form(sid, &form).await
     }
 
     /// Reads the FRITZ!OS DNS filter settings through its private web API.

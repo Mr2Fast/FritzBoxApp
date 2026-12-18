@@ -240,6 +240,11 @@ export async function callBackend<T>(
         method: "POST",
         body: { serviceIndex: a.serviceIndex, enabled: a.enabled },
       });
+    case "set_guest_wlan_details":
+      return webFetch<T>("/api/wlan/guest-details", {
+        method: "POST",
+        body: { ssid: a.ssid, psk: a.psk },
+      });
     case "get_call_list":
       return webFetch<T>("/api/telephony/calls");
     case "get_phonebook_contacts":

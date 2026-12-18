@@ -18,6 +18,9 @@ const selectedIndex = ref<number | null>(null);
 const selectedVolumeIndex = ref<number | null>(null);
 const copiedField = ref<string | null>(null);
 const confirmReconnect = ref(false);
+const speedTesting = ref(false);
+const speedError = ref<string | null>(null);
+const speedResult = ref<{ downMbps: number; upMbps: number; pingMs: number } | null>(null);
 
 const rangeOptions: { value: HistoryRange; label: string }[] = [
   { value: "day", label: "Day" },
@@ -49,6 +52,47 @@ async function copyValue(key: string, value: string | null | undefined) {
     }, 1800);
   } catch {
     // Clipboard unavailable
+  }
+}
+
+async function runSpeedTest() {
+  speedTesting.value = true;
+  speedError.value = null;
+  speedResult.value = null;
+  try {
+    // Ping: round-trip to Cloudflare's edge with an empty payload.
+    const pingStart = performance.now();
+    await fetch("https://speed.cloudflare.com/__down?bytes=0", { cache: "no-store" });
+    const pingMs = Math.round(performance.now() - pingStart);
+
+    // Download: pull ~25 MB and time the transfer.
+    const downStart = performance.now();
+    const downResponse = await fetch("https://speed.cloudflare.com/__down?bytes=25000000", {
+      cache: "no-store",
+    });
+    const downBuffer = await downResponse.arrayBuffer();
+    const downSeconds = (performance.now() - downStart) / 1000;
+    const downMbps = (downBuffer.byteLength * 8) / downSeconds / 1_000_000;
+
+    // Upload: push ~10 MB and time until the edge acknowledges it.
+    const upStart = performance.now();
+    await fetch("https://speed.cloudflare.com/__up", {
+      method: "POST",
+      body: new Blob([new Uint8Array(10_000_000)]),
+      cache: "no-store",
+    });
+    const upSeconds = (performance.now() - upStart) / 1000;
+    const upMbps = (10_000_000 * 8) / upSeconds / 1_000_000;
+
+    speedResult.value = {
+      downMbps: Math.round(downMbps * 10) / 10,
+      upMbps: Math.round(upMbps * 10) / 10,
+      pingMs,
+    };
+  } catch (err) {
+    speedError.value = String(err);
+  } finally {
+    speedTesting.value = false;
   }
 }
 
@@ -397,6 +441,36 @@ const inspectedVolumePoint = computed(() => {
         </div>
       </div>
     </template>
+
+    <section class="panel" aria-labelledby="speedtest-heading">
+      <div class="panel-header">
+        <h2 id="speedtest-heading">Internet speed test</h2>
+        <button type="button" class="small primary" :disabled="speedTesting" @click="runSpeedTest">
+          {{ speedTesting ? "Measuring..." : "Run speed test" }}
+        </button>
+      </div>
+      <p class="field-hint">
+        Measures download and upload throughput plus latency against Cloudflare. Runs in your
+        browser, so it reflects the real line rather than the router's internal counters.
+      </p>
+      <div v-if="speedError" class="notice error" role="alert">
+        Speed test failed: {{ speedError }}
+      </div>
+      <div v-if="speedResult" class="metrics-row" role="status">
+        <div class="metric-box">
+          <div class="metric-label">Download</div>
+          <div class="metric-value tabular">{{ speedResult.downMbps }} Mbit/s</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">Upload</div>
+          <div class="metric-value tabular">{{ speedResult.upMbps }} Mbit/s</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">Latency</div>
+          <div class="metric-value tabular">{{ speedResult.pingMs }} ms</div>
+        </div>
+      </div>
+    </section>
 
     <section class="panel" aria-labelledby="throughput-heading">
       <div class="panel-header">

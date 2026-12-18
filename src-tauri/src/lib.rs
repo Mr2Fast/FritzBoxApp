@@ -1442,6 +1442,55 @@ async fn set_wlan_enabled(
 }
 
 #[tauri::command]
+async fn set_guest_wlan_details(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ssid: String,
+    psk: String,
+) -> Result<Vec<WlanNetworkView>, String> {
+    let config = build_saved_config(&app)?;
+    let client = Tr064Client::new(config.clone()).map_err(|e| e.to_string())?;
+    let aha = AhaClient::new(config).map_err(|e| e.to_string())?;
+    let sid = get_or_login_aha_sid(&aha, &state).await?;
+    let ssid = ssid.trim().to_string();
+    let psk = psk.trim().to_string();
+    match aha
+        .set_guest_wlan_details_with_sid(&sid, &ssid, &psk)
+        .await
+    {
+        Ok(()) => {}
+        Err(FritzError::AuthFailed(_)) => {
+            let (new_sid, _) = aha.login().await.map_err(|e| e.to_string())?;
+            if let Ok(mut guard) = state.aha_sid.lock() {
+                *guard = Some(new_sid.clone());
+            }
+            aha.set_guest_wlan_details_with_sid(&new_sid, &ssid, &psk)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        Err(error) => return Err(error.to_string()),
+    }
+    let mut list = client.get_wlan_networks().await.map_err(|e| e.to_string())?;
+    for _ in 0..4 {
+        let settled = list
+            .iter()
+            .any(|network| network.is_guest && network.ssid == ssid);
+        if settled {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        list = client.get_wlan_networks().await.map_err(|e| e.to_string())?;
+    }
+    Ok(list
+        .into_iter()
+        .map(|info| {
+            let qr_svg = info.wifi_qr_payload.as_deref().and_then(render_qr_svg);
+            WlanNetworkView { info, qr_svg }
+        })
+        .collect())
+}
+
+#[tauri::command]
 fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
     app.autolaunch()
         .is_enabled()
@@ -2168,6 +2217,7 @@ pub fn run() {
             get_callmonitor_status,
             get_wlan_networks,
             set_wlan_enabled,
+            set_guest_wlan_details,
             get_autostart_enabled,
             set_autostart_enabled,
             get_device_log,

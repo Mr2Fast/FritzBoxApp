@@ -196,6 +196,31 @@ impl AhaHub {
         }
     }
 
+    async fn set_guest_wlan_details(&self, ssid: &str, psk: &str) -> Result<(), String> {
+        let client = AhaClient::new(self.config.clone()).map_err(|e| e.to_string())?;
+        let mut sid_guard = self.sid.lock().await;
+        let sid = match sid_guard.as_ref() {
+            Some(sid) => sid.clone(),
+            None => {
+                let (sid, _) = client.login().await.map_err(|e| e.to_string())?;
+                *sid_guard = Some(sid.clone());
+                sid
+            }
+        };
+        match client.set_guest_wlan_details_with_sid(&sid, ssid, psk).await {
+            Ok(()) => Ok(()),
+            Err(FritzError::AuthFailed(_)) => {
+                let (new_sid, _) = client.login().await.map_err(|e| e.to_string())?;
+                *sid_guard = Some(new_sid.clone());
+                client
+                    .set_guest_wlan_details_with_sid(&new_sid, ssid, psk)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     async fn set_dns_filter_auto_update(
         &self,
         enabled: bool,
@@ -652,6 +677,13 @@ struct WanAccessPayload {
 struct WlanEnabledPayload {
     service_index: u8,
     enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GuestWlanDetailsPayload {
+    ssid: String,
+    psk: String,
 }
 
 #[derive(Deserialize)]
@@ -1168,6 +1200,43 @@ async fn set_wlan_enabled(
     ))
 }
 
+async fn set_guest_wlan_details(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<GuestWlanDetailsPayload>,
+) -> ApiResult<Vec<WlanNetworkView>> {
+    check_auth(&headers, &state.api_token)?;
+    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let ssid = payload.ssid.trim().to_string();
+    let psk = payload.psk.trim().to_string();
+    state
+        .aha
+        .set_guest_wlan_details(&ssid, &psk)
+        .await
+        .map_err(internal_err)?;
+    // Poll briefly so the returned list reflects the renamed/retyped guest network once
+    // FRITZ!OS has applied the change.
+    let mut list = client.get_wlan_networks().await.map_err(internal_err)?;
+    for _ in 0..4 {
+        let settled = list
+            .iter()
+            .any(|network| network.is_guest && network.ssid == ssid);
+        if settled {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        list = client.get_wlan_networks().await.map_err(internal_err)?;
+    }
+    Ok(Json(
+        list.into_iter()
+            .map(|info| {
+                let qr_svg = info.wifi_qr_payload.as_deref().and_then(render_qr_svg);
+                WlanNetworkView { info, qr_svg }
+            })
+            .collect(),
+    ))
+}
+
 // --- System & Event Log Endpoints ---
 
 async fn get_system_status(
@@ -1628,6 +1697,7 @@ async fn main() {
         .route("/api/hosts/wan-access", post(set_host_wan_access))
         .route("/api/wlan", get(get_wlan_networks))
         .route("/api/wlan/enabled", post(set_wlan_enabled))
+        .route("/api/wlan/guest-details", post(set_guest_wlan_details))
         // System
         .route("/api/system/status", get(get_system_status))
         .route("/api/system/log", get(get_device_log))

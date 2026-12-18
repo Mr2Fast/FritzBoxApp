@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { useFritzStore } from "../stores/fritz";
+import { useFritzStore, type WlanNetworkView } from "../stores/fritz";
 import { formatInterfaceLabel, formatUptime } from "../utils/format";
 
 const emit = defineEmits<{
@@ -12,6 +12,11 @@ const searchQuery = ref("");
 const onlyActive = ref(true);
 const revealedPassphrases = ref<Record<number, boolean>>({});
 const revealedQr = ref<Record<number, boolean>>({});
+const editingGuestIndex = ref<number | null>(null);
+const guestEditSsid = ref("");
+const guestEditPsk = ref("");
+const guestEditError = ref<string | null>(null);
+const copiedKey = ref<string | null>(null);
 
 onMounted(() => {
   if (fritz.hosts.length === 0 && !fritz.hostsLoading) {
@@ -63,6 +68,41 @@ function refreshAll() {
   fritz.fetchWlanNetworks();
   fritz.fetchDevicePresence();
 }
+
+function startGuestEdit(wlan: WlanNetworkView) {
+  editingGuestIndex.value = wlan.info.serviceIndex;
+  guestEditSsid.value = wlan.info.ssid;
+  guestEditPsk.value = wlan.info.passphrase ?? "";
+  guestEditError.value = null;
+}
+
+function cancelGuestEdit() {
+  editingGuestIndex.value = null;
+  guestEditError.value = null;
+}
+
+async function saveGuestEdit() {
+  guestEditError.value = null;
+  try {
+    await fritz.editGuestWlan(guestEditSsid.value.trim(), guestEditPsk.value.trim());
+    editingGuestIndex.value = null;
+  } catch (err) {
+    guestEditError.value = String(err);
+  }
+}
+
+async function copyValue(key: string, text: string) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    copiedKey.value = key;
+    window.setTimeout(() => {
+      if (copiedKey.value === key) copiedKey.value = null;
+    }, 1500);
+  } catch {
+    // Clipboard unavailable in this context; ignore.
+  }
+}
 </script>
 
 <template>
@@ -105,6 +145,7 @@ function refreshAll() {
               <h2>{{ wlan.info.label }}</h2>
               <p class="smart-product">
                 {{ wlan.info.ssid }}
+                <template v-if="wlan.info.band"> · {{ wlan.info.band }}</template>
                 <template v-if="wlan.info.channel"> · Channel {{ wlan.info.channel }}</template>
               </p>
             </div>
@@ -164,6 +205,23 @@ function refreshAll() {
             </button>
 
             <button
+              type="button"
+              class="small"
+              @click="copyValue(`ssid-${wlan.info.serviceIndex}`, wlan.info.ssid)"
+            >
+              {{ copiedKey === `ssid-${wlan.info.serviceIndex}` ? "Copied!" : "Copy name" }}
+            </button>
+
+            <button
+              v-if="wlan.info.passphrase"
+              type="button"
+              class="small"
+              @click="copyValue(`psk-${wlan.info.serviceIndex}`, wlan.info.passphrase ?? '')"
+            >
+              {{ copiedKey === `psk-${wlan.info.serviceIndex}` ? "Copied!" : "Copy password" }}
+            </button>
+
+            <button
               v-if="wlan.info.enabled && wlan.qrSvg"
               type="button"
               class="small"
@@ -171,7 +229,60 @@ function refreshAll() {
             >
               {{ revealedQr[wlan.info.serviceIndex] ? "Hide QR code" : "QR code" }}
             </button>
+
+            <button
+              v-if="wlan.info.isGuest"
+              type="button"
+              class="small"
+              @click="
+                editingGuestIndex === wlan.info.serviceIndex
+                  ? cancelGuestEdit()
+                  : startGuestEdit(wlan)
+              "
+            >
+              {{
+                editingGuestIndex === wlan.info.serviceIndex
+                  ? "Close editor"
+                  : "Edit name & password"
+              }}
+            </button>
           </div>
+
+          <form
+            v-if="wlan.info.isGuest && editingGuestIndex === wlan.info.serviceIndex"
+            class="guest-edit-form"
+            @submit.prevent="saveGuestEdit"
+          >
+            <div class="field">
+              <label :for="`guest-ssid-${wlan.info.serviceIndex}`">Guest Wi-Fi name</label>
+              <input
+                :id="`guest-ssid-${wlan.info.serviceIndex}`"
+                v-model="guestEditSsid"
+                type="text"
+                maxlength="32"
+                required
+              />
+            </div>
+            <div class="field">
+              <label :for="`guest-psk-${wlan.info.serviceIndex}`">Guest password (min. 8 characters)</label>
+              <input
+                :id="`guest-psk-${wlan.info.serviceIndex}`"
+                v-model="guestEditPsk"
+                type="text"
+                minlength="8"
+                required
+              />
+            </div>
+            <div v-if="guestEditError" class="notice error" role="alert">
+              {{ guestEditError }}
+            </div>
+            <div class="actions">
+              <button type="submit" class="small primary" :disabled="fritz.guestWlanSaving">
+                {{ fritz.guestWlanSaving ? "Saving..." : "Save changes" }}
+              </button>
+              <button type="button" class="small" @click="cancelGuestEdit">Cancel</button>
+            </div>
+          </form>
         </article>
       </div>
     </section>
@@ -298,3 +409,14 @@ function refreshAll() {
     </section>
   </div>
 </template>
+
+<style scoped>
+.guest-edit-form {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+</style>

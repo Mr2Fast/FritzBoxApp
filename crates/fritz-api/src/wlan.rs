@@ -21,26 +21,41 @@ impl Tr064Client {
     /// Fetches all configured WLAN interfaces (`WLANConfiguration:1..=3` or `4` on tri-band).
     /// On dual-band FRITZ!Box models: 1 = 2,4 GHz, 2 = 5 GHz, 3 = Gäste-WLAN.
     /// On single-band models: 1 = Haupt-WLAN, 2 = Gäste-WLAN.
+    async fn probe_wlan(&self, idx: u8) -> Option<(u8, String, Option<String>)> {
+        let control_path = format!("/upnp/control/wlanconfig{idx}");
+        let service_type = format!("urn:dslforum-org:service:WLANConfiguration:{idx}");
+
+        let Ok(info_xml) = self
+            .soap_call(&control_path, &service_type, "GetInfo", "")
+            .await
+        else {
+            return None;
+        };
+
+        let keys_xml = self
+            .soap_call(&control_path, &service_type, "GetSecurityKeys", "")
+            .await
+            .ok();
+
+        Some((idx, info_xml, keys_xml))
+    }
+
     pub async fn get_wlan_networks(&self) -> Result<Vec<WlanNetworkInfo>> {
+        // Probe all four radio interfaces at once instead of one-by-one. The
+        // FRITZ!Box answers each independently, so this turns eight sequential
+        // round-trips into a single concurrent batch.
+        let (r1, r2, r3, r4) = tokio::join!(
+            self.probe_wlan(1),
+            self.probe_wlan(2),
+            self.probe_wlan(3),
+            self.probe_wlan(4),
+        );
+
         let mut raw_list: Vec<(u8, String, Option<String>)> = Vec::new();
-
-        for idx in 1u8..=4u8 {
-            let control_path = format!("/upnp/control/wlanconfig{idx}");
-            let service_type = format!("urn:dslforum-org:service:WLANConfiguration:{idx}");
-
-            let Ok(info_xml) = self
-                .soap_call(&control_path, &service_type, "GetInfo", "")
-                .await
-            else {
-                continue;
-            };
-
-            let keys_xml = self
-                .soap_call(&control_path, &service_type, "GetSecurityKeys", "")
-                .await
-                .ok();
-
-            raw_list.push((idx, info_xml, keys_xml));
+        for entry in [r1, r2, r3, r4] {
+            if let Some(e) = entry {
+                raw_list.push(e);
+            }
         }
 
         if raw_list.is_empty() {

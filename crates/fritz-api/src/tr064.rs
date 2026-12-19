@@ -8,6 +8,7 @@ use crate::error::{FritzError, Result};
 use crate::response::{read_body_bytes, read_body_text};
 use crate::{DeviceInfo, FritzConfig};
 
+#[derive(Clone)]
 pub struct Tr064Client {
     config: FritzConfig,
     http: Client,

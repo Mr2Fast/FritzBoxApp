@@ -552,6 +552,7 @@ async fn load_dns_filter_snapshot(
 struct ServerState {
     store: Arc<ThroughputStore>,
     fritz_config: FritzConfig,
+    tr064: Tr064Client,
     api_token: Option<String>,
     aha: Arc<AhaHub>,
     latest_throughput: RwLock<Option<ThroughputSample>>,
@@ -1029,7 +1030,7 @@ async fn get_internet_status(
     headers: HeaderMap,
 ) -> ApiResult<InternetStatus> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client
         .get_internet_status()
         .await
@@ -1042,7 +1043,7 @@ async fn reconnect_internet(
     headers: HeaderMap,
 ) -> ApiResult<()> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client.reconnect_internet().await.map_err(internal_err)?;
     Ok(Json(()))
 }
@@ -1055,7 +1056,7 @@ async fn get_throughput_latest(
     if let Some(sample) = state.latest_throughput.read().await.clone() {
         return Ok(Json(sample));
     }
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     let sample = client.get_throughput_sample().await.map_err(internal_err)?;
     *state.latest_throughput.write().await = Some(sample.clone());
     Ok(Json(sample))
@@ -1075,7 +1076,7 @@ async fn get_dsl_info(
             }
         }
     }
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     let info = client.get_dsl_line_info().await.map_err(internal_err)?;
     *state.dsl_cache.write().await = Some((Instant::now(), info.clone()));
     Ok(Json(info))
@@ -1097,7 +1098,7 @@ async fn get_hosts(
             }
         }
     }
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     let hosts = client.get_network_hosts().await.map_err(internal_err)?;
     *state.hosts_cache.write().await = Some((Instant::now(), hosts.clone()));
     Ok(Json(hosts))
@@ -1109,7 +1110,7 @@ async fn wake_on_lan(
     Json(payload): Json<WolPayload>,
 ) -> ApiResult<()> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client
         .wake_on_lan(&payload.mac_address)
         .await
@@ -1123,7 +1124,7 @@ async fn set_host_wan_access(
     Json(payload): Json<WanAccessPayload>,
 ) -> ApiResult<()> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client
         .set_host_wan_access(&payload.ip_address, payload.disallow)
         .await
@@ -1144,7 +1145,7 @@ async fn get_wlan_networks(
     headers: HeaderMap,
 ) -> ApiResult<Vec<WlanNetworkView>> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     let list = client.get_wlan_networks().await.map_err(internal_err)?;
     Ok(Json(
         list.into_iter()
@@ -1162,7 +1163,7 @@ async fn set_wlan_enabled(
     Json(payload): Json<WlanEnabledPayload>,
 ) -> ApiResult<Vec<WlanNetworkView>> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     let networks = client.get_wlan_networks().await.map_err(internal_err)?;
     let guest_index = networks
         .iter()
@@ -1206,7 +1207,7 @@ async fn set_guest_wlan_details(
     Json(payload): Json<GuestWlanDetailsPayload>,
 ) -> ApiResult<Vec<WlanNetworkView>> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     let ssid = payload.ssid.trim().to_string();
     let psk = payload.psk.trim().to_string();
     state
@@ -1244,7 +1245,7 @@ async fn get_system_status(
     headers: HeaderMap,
 ) -> ApiResult<SystemStatus> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client
         .get_system_status()
         .await
@@ -1259,7 +1260,7 @@ async fn restart_router(
     headers: HeaderMap,
 ) -> ApiResult<()> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client.reboot_router().await.map_err(internal_err)?;
     Ok(Json(()))
 }
@@ -1269,7 +1270,7 @@ async fn get_device_log(
     headers: HeaderMap,
 ) -> ApiResult<Vec<DeviceLogEntry>> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client
         .get_device_log()
         .await
@@ -1284,7 +1285,7 @@ async fn get_call_list(
     headers: HeaderMap,
 ) -> ApiResult<Vec<CallEntry>> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client.get_call_list().await.map(Json).map_err(internal_err)
 }
 
@@ -1293,7 +1294,7 @@ async fn get_phonebook_contacts(
     headers: HeaderMap,
 ) -> ApiResult<Vec<PhonebookContact>> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client
         .get_phonebook_contacts()
         .await
@@ -1306,7 +1307,7 @@ async fn get_tam_overview(
     headers: HeaderMap,
 ) -> ApiResult<TamOverview> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     let (tams, messages) = client.get_tam_messages().await.map_err(internal_err)?;
     Ok(Json(TamOverview { tams, messages }))
 }
@@ -1332,7 +1333,7 @@ async fn mark_tam_message(
     Json(payload): Json<TamMarkPayload>,
 ) -> ApiResult<()> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client
         .mark_tam_message(
             payload.tam_index,
@@ -1350,7 +1351,7 @@ async fn delete_tam_message(
     Json(payload): Json<TamDeletePayload>,
 ) -> ApiResult<()> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client
         .delete_tam_message(payload.tam_index, payload.message_index)
         .await
@@ -1364,7 +1365,7 @@ async fn block_phone_number(
     Json(payload): Json<BlockNumberPayload>,
 ) -> ApiResult<()> {
     check_auth(&headers, &state.api_token)?;
-    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    let client = state.tr064.clone();
     client
         .block_phone_number(&payload.number, &payload.label)
         .await
@@ -1407,9 +1408,7 @@ fn spawn_pollers(state: Arc<ServerState>) {
             let mut interval = tokio::time::interval(Duration::from_secs(5));
             loop {
                 interval.tick().await;
-                let Ok(client) = Tr064Client::new(st.fritz_config.clone()) else {
-                    continue;
-                };
+                let client = st.tr064.clone();
                 if let Ok(sample) = client.get_throughput_sample().await {
                     let ts = (sample.timestamp_ms / 1000) as i64;
                     let _ = st.store.record_sample(
@@ -1441,9 +1440,7 @@ fn spawn_pollers(state: Arc<ServerState>) {
             let mut interval = tokio::time::interval(Duration::from_secs(60));
             loop {
                 interval.tick().await;
-                let Ok(client) = Tr064Client::new(st.fritz_config.clone()) else {
-                    continue;
-                };
+                let client = st.tr064.clone();
                 if let Ok(hosts) = client.get_network_hosts().await {
                     let snaps: Vec<HostSnapshot> = hosts
                         .iter()
@@ -1496,9 +1493,7 @@ fn spawn_pollers(state: Arc<ServerState>) {
             let mut interval = tokio::time::interval(Duration::from_secs(300));
             loop {
                 interval.tick().await;
-                let Ok(client) = Tr064Client::new(st.fritz_config.clone()) else {
-                    continue;
-                };
+                let client = st.tr064.clone();
                 if let Ok(dsl_opt) = client.get_dsl_line_info().await {
                     if let Some(ref dsl) = dsl_opt {
                         let _ = st.store.record_dsl_sample(
@@ -1646,10 +1641,15 @@ async fn main() {
 
     let (events_tx, _) = broadcast::channel(64);
     let aha = Arc::new(AhaHub::new(fritz_config.clone()));
+    // Build the TR-064 client once so every request reuses its pooled TCP
+    // connections instead of paying a fresh handshake to the router each time.
+    let tr064 = Tr064Client::new(fritz_config.clone())
+        .unwrap_or_else(|e| panic!("Could not build the TR-064 client: {e}"));
 
     let state = Arc::new(ServerState {
         store,
         fritz_config: fritz_config.clone(),
+        tr064,
         api_token,
         aha: Arc::clone(&aha),
         latest_throughput: RwLock::new(None),

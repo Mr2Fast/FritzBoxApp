@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from "vue";
 import {
   checkWebAuth,
   clearWebToken,
@@ -12,15 +12,17 @@ import { useConnectionStore } from "./stores/connection";
 import { useFritzStore } from "./stores/fritz";
 import { useTelephonyStore } from "./stores/telephony";
 import { useThemeStore, type ThemePreference } from "./stores/theme";
-import OverviewView from "./views/OverviewView.vue";
-import InternetView from "./views/InternetView.vue";
-import AppMonitorView from "./views/AppMonitorView.vue";
-import HostsView from "./views/HostsView.vue";
-import SmartHomeView from "./views/SmartHomeView.vue";
-import TelephonyView from "./views/TelephonyView.vue";
-import SystemView from "./views/SystemView.vue";
-import ConnectionView from "./views/ConnectionView.vue";
-import DnsFilterView from "./views/DnsFilterView.vue";
+// Lazy-load every view so the first paint only ships the app shell instead of
+// one giant bundle; each tab pulls its own chunk on demand.
+const OverviewView = defineAsyncComponent(() => import("./views/OverviewView.vue"));
+const InternetView = defineAsyncComponent(() => import("./views/InternetView.vue"));
+const AppMonitorView = defineAsyncComponent(() => import("./views/AppMonitorView.vue"));
+const HostsView = defineAsyncComponent(() => import("./views/HostsView.vue"));
+const SmartHomeView = defineAsyncComponent(() => import("./views/SmartHomeView.vue"));
+const TelephonyView = defineAsyncComponent(() => import("./views/TelephonyView.vue"));
+const SystemView = defineAsyncComponent(() => import("./views/SystemView.vue"));
+const ConnectionView = defineAsyncComponent(() => import("./views/ConnectionView.vue"));
+const DnsFilterView = defineAsyncComponent(() => import("./views/DnsFilterView.vue"));
 
 type NavKey =
   | "overview"

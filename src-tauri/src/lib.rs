@@ -144,7 +144,7 @@ fn build_saved_config(app: &AppHandle) -> Result<FritzConfig, String> {
 /// the built frontend from the embedded Tauri assets for browser access.
 fn spawn_embedded_server(app: AppHandle) {
     let app_for_server = app.clone();
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let config = match build_saved_config(&app_for_server) {
             Ok(c) => c,
             Err(e) => {

@@ -597,22 +597,22 @@ const inspectedVolumePoint = computed(() => {
       <template v-else>
         <div class="metrics-row">
           <div class="metric-box">
-            <div class="metric-label">Download (Ø / Spitze)</div>
+            <div class="metric-label">Download (avg / peak)</div>
             <div class="metric-value tabular">
               {{ formatByteRateAsMbit(fritz.historyData.avgDownBps) }}
             </div>
             <div class="metric-sub tabular">
-              Spitze: {{ formatByteRateAsMbit(fritz.historyData.peakDownBps) }}
+              Peak: {{ formatByteRateAsMbit(fritz.historyData.peakDownBps) }}
             </div>
           </div>
 
           <div class="metric-box">
-            <div class="metric-label">Upload (Ø / Spitze)</div>
+            <div class="metric-label">Upload (avg / peak)</div>
             <div class="metric-value tabular">
               {{ formatByteRateAsMbit(fritz.historyData.avgUpBps) }}
             </div>
             <div class="metric-sub tabular">
-              Spitze: {{ formatByteRateAsMbit(fritz.historyData.peakUpBps) }}
+              Peak: {{ formatByteRateAsMbit(fritz.historyData.peakUpBps) }}
             </div>
           </div>
 
@@ -622,7 +622,7 @@ const inspectedVolumePoint = computed(() => {
               {{ fritz.historyData.totalSamples.toLocaleString("en-GB") }}
             </div>
             <div class="metric-sub tabular">
-              {{ fritz.historyData.points.length }} Zeitabschnitte
+              {{ fritz.historyData.points.length }} time segments
             </div>
           </div>
         </div>
@@ -631,11 +631,11 @@ const inspectedVolumePoint = computed(() => {
           <div class="chart-legend" style="margin-bottom: 0">
             <span class="legend-item">
               <span class="legend-swatch down" aria-hidden="true"></span>
-              Download (Ø)
+              Download (avg)
             </span>
             <span class="legend-item">
               <span class="legend-swatch up" aria-hidden="true"></span>
-              Upload (Ø)
+              Upload (avg)
             </span>
           </div>
           <span class="field-hint tabular">
@@ -692,8 +692,8 @@ const inspectedVolumePoint = computed(() => {
 
         <p v-if="inspectedPoint" class="inspect-bar tabular">
           <strong>{{ formatFullTimestamp(inspectedPoint.timestampSec) }}</strong>
-          <span>Download Ø {{ formatByteRateAsMbit(inspectedPoint.downAvgBps) }} (Spitze {{ formatByteRateAsMbit(inspectedPoint.downMaxBps) }})</span>
-          <span>Upload Ø {{ formatByteRateAsMbit(inspectedPoint.upAvgBps) }} (Spitze {{ formatByteRateAsMbit(inspectedPoint.upMaxBps) }})</span>
+          <span>Download avg {{ formatByteRateAsMbit(inspectedPoint.downAvgBps) }} (peak {{ formatByteRateAsMbit(inspectedPoint.downMaxBps) }})</span>
+          <span>Upload avg {{ formatByteRateAsMbit(inspectedPoint.upAvgBps) }} (peak {{ formatByteRateAsMbit(inspectedPoint.upMaxBps) }})</span>
         </p>
       </template>
     </section>
@@ -822,7 +822,7 @@ const inspectedVolumePoint = computed(() => {
 
     <section v-if="fritz.dslInfo" class="panel" aria-labelledby="dsl-heading">
       <div class="panel-header">
-        <h2 id="dsl-heading">Leitungsdiagnose (DSL)</h2>
+        <h2 id="dsl-heading">Line diagnostics (DSL)</h2>
         <span class="status-tag" :class="fritz.dslInfo.status === 'Up' ? 'ok' : 'warn'">
           {{ fritz.dslInfo.status }}
         </span>

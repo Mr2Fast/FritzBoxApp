@@ -375,12 +375,12 @@ function refreshCurrentTab() {
         <table class="data-table">
           <thead>
             <tr>
-              <th>Typ</th>
+              <th>Type</th>
               <th>Contact / phone number</th>
-              <th>Datum</th>
-              <th>Dauer</th>
+              <th>Date</th>
+              <th>Duration</th>
               <th>Device</th>
-              <th>Aktion</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody>
@@ -563,7 +563,7 @@ function refreshCurrentTab() {
           </div>
 
           <div class="field-hint tabular" style="margin-bottom: 0.75rem">
-            {{ msg.date }} · Dauer: {{ msg.duration }}
+            {{ msg.date }} · Duration: {{ msg.duration }}
           </div>
 
           <div class="actions">

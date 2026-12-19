@@ -64,7 +64,7 @@ export async function checkWebAuth(): Promise<WebHealthStatus> {
         authRequired: false,
         fritzHost: "",
         version: "",
-        error: `Server meldet HTTP ${resp.status}`,
+        error: `Server returned HTTP ${resp.status}`,
       };
     }
     const data = await resp.json();
@@ -111,7 +111,7 @@ async function webFetch<T>(
 
   const text = await resp.text();
   if (!resp.ok) {
-    throw new Error(text.trim() || `Server meldet HTTP ${resp.status}`);
+    throw new Error(text.trim() || `Server returned HTTP ${resp.status}`);
   }
   if (!text.trim()) {
     return undefined as T;

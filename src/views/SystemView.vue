@@ -140,7 +140,7 @@ async function installAppUpdate() {
   const update = availableAppUpdate.value;
   if (!update) return;
   const confirmed = window.confirm(
-    "This update comes from Syntafin's original project. Installing it will replace this standalone build and remove its custom changes. Continue?"
+    "This update comes from your GitHub repo. Installing it will replace this standalone build. Continue?"
   );
   if (!confirmed) return;
 
@@ -420,7 +420,7 @@ async function restartRouterNow() {
       </div>
 
       <p class="field-hint">
-        Updates currently come from Syntafin's original project. Installing an update replaces this standalone build with the upstream version.
+        Updates currently come from your GitHub repo. Installing an update replaces this standalone build.
       </p>
 
       <div v-if="appUpdateError" class="notice error" role="alert" style="margin-bottom: 0">

@@ -167,7 +167,10 @@ export async function callBackend<T>(
       return webFetch<T>("/api/history/presence");
     case "get_system_status":
       return webFetch<T>("/api/system/status");
+    case "restart_router":
+      return webFetch<T>("/api/system/reboot", { method: "POST" });
     case "get_device_log":
+      return webFetch<T>("/api/system/log");
       return webFetch<T>("/api/system/log");
     case "get_smart_home_devices":
       return webFetch<T>("/api/smarthome/devices");

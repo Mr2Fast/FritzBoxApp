@@ -207,6 +207,19 @@ function refreshAll() {
   fritz.fetchSystem();
   fritz.fetchDeviceLog();
 }
+
+async function restartRouterNow() {
+  const confirmed = window.confirm(
+    "Restart the FRITZ!Box now? All connected devices will temporarily lose network access while the router boots back up."
+  );
+  if (!confirmed) return;
+  try {
+    await fritz.restartRouter();
+  } catch {
+    // The store records the error; the notice below displays it.
+  }
+  refreshAll();
+}
 </script>
 
 <template>
@@ -278,7 +291,17 @@ function refreshAll() {
       </section>
 
       <section class="panel" aria-labelledby="device-heading">
-        <h2 id="device-heading">FRITZ!Box information</h2>
+        <div class="panel-header">
+          <h2 id="device-heading">FRITZ!Box information</h2>
+          <button
+            type="button"
+            class="small"
+            :disabled="fritz.routerRestarting"
+            @click="restartRouterNow"
+          >
+            {{ fritz.routerRestarting ? "Restarting router..." : "Restart router now" }}
+          </button>
+        </div>
         <dl class="meta-list">
           <dt>Model</dt>
           <dd>{{ fritz.system.deviceInfo.modelName }}</dd>
@@ -291,6 +314,21 @@ function refreshAll() {
             {{ fritz.system.deviceInfo.serialNumber || "Not reported" }}
           </dd>
         </dl>
+        <div
+          v-if="fritz.routerRestartError"
+          class="notice error"
+          role="alert"
+        >
+          {{ fritz.routerRestartError }}
+        </div>
+        <div
+          v-else-if="fritz.routerRestartMessage"
+          class="notice"
+          :class="fritz.routerRestartSuccess ? 'ok' : 'warn'"
+          role="status"
+        >
+          {{ fritz.routerRestartMessage }}
+        </div>
       </section>
 
     </template>
@@ -332,7 +370,7 @@ function refreshAll() {
       <dl v-if="restartSchedule" class="meta-list">
         <dt>Next restart</dt>
         <dd class="tabular">{{ nextRestartText }}</dd>
-        <dt>Last confirmed restart</dt>
+        <dt>Last restart request</dt>
         <dd class="tabular">{{ lastRestartText }}</dd>
       </dl>
 

@@ -1252,6 +1252,18 @@ async fn get_system_status(
         .map_err(internal_err)
 }
 
+/// Manual reboot lever: asks the FRITZ!Box to restart immediately. The request is
+/// accepted by TR-064 DeviceConfig:1#Reboot; the router then boots on its own.
+async fn restart_router(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> ApiResult<()> {
+    check_auth(&headers, &state.api_token)?;
+    let client = Tr064Client::new(state.fritz_config.clone()).map_err(internal_err)?;
+    client.reboot_router().await.map_err(internal_err)?;
+    Ok(Json(()))
+}
+
 async fn get_device_log(
     State(state): State<Arc<ServerState>>,
     headers: HeaderMap,
@@ -1700,6 +1712,7 @@ async fn main() {
         .route("/api/wlan/guest-details", post(set_guest_wlan_details))
         // System
         .route("/api/system/status", get(get_system_status))
+        .route("/api/system/reboot", post(restart_router))
         .route("/api/system/log", get(get_device_log))
         // Telephony
         .route("/api/telephony/calls", get(get_call_list))

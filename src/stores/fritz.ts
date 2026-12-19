@@ -197,6 +197,10 @@ export const useFritzStore = defineStore("fritz", {
     system: null as SystemStatus | null,
     systemLoading: false,
     systemError: null as string | null,
+    routerRestarting: false,
+    routerRestartMessage: null as string | null,
+    routerRestartSuccess: false,
+    routerRestartError: null as string | null,
 
     smartDevices: [] as SmartHomeDevice[],
     smartLoading: false,
@@ -366,6 +370,52 @@ export const useFritzStore = defineStore("fritz", {
         this.systemError = String(err);
       } finally {
         this.systemLoading = false;
+      }
+    },
+
+    async restartRouter() {
+      this.routerRestarting = true;
+      this.routerRestartMessage = null;
+      this.routerRestartSuccess = false;
+      this.routerRestartError = null;
+      try {
+        await callBackend<null>("restart_router");
+        this.routerRestartMessage =
+          "Restart request accepted. The FRITZ!Box is going down and will boot back up.";
+        // Poll for a fresh boot: a fresh uptime (< 5 minutes) proves the router
+        // actually rebooted instead of just acknowledging the request.
+        let confirmed = false;
+        const deadline = Date.now() + 240_000;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          try {
+            const status = await callBackend<SystemStatus>("get_system_status");
+            const uptime = status.deviceInfo?.uptimeSeconds;
+            if (uptime !== null && uptime !== undefined && uptime < 300) {
+              confirmed = true;
+              break;
+            }
+            this.routerRestartMessage =
+              "The router is restarting. Waiting for it to come back...";
+          } catch {
+            // The router is unreachable while booting; keep waiting.
+            this.routerRestartMessage =
+              "The router is restarting. Waiting for it to come back...";
+          }
+        }
+        this.routerRestartSuccess = confirmed;
+        if (confirmed) {
+          this.routerRestartMessage = "The router restarted and is back online.";
+          await this.fetchSystem();
+        } else {
+          this.routerRestartMessage =
+            "The restart was not confirmed within four minutes. Check the system status again later.";
+        }
+      } catch (err) {
+        this.routerRestartError = String(err);
+        throw err;
+      } finally {
+        this.routerRestarting = false;
       }
     },
 

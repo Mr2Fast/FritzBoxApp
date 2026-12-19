@@ -1491,6 +1491,14 @@ async fn set_guest_wlan_details(
 }
 
 #[tauri::command]
+async fn restart_router(app: AppHandle) -> Result<(), String> {
+    let config = build_saved_config(&app)?;
+    let client = Tr064Client::new(config).map_err(|e| e.to_string())?;
+    client.reboot_router().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
     app.autolaunch()
         .is_enabled()
@@ -2218,6 +2226,7 @@ pub fn run() {
             get_wlan_networks,
             set_wlan_enabled,
             set_guest_wlan_details,
+            restart_router,
             get_autostart_enabled,
             set_autostart_enabled,
             get_device_log,

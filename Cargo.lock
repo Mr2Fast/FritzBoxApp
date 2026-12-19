@@ -1258,8 +1258,10 @@ dependencies = [
 name = "fritzbox-app"
 version = "0.2.0"
 dependencies = [
+ "axum",
  "base64 0.22.1",
  "fritz-api",
+ "fritz-server",
  "fritz-store",
  "hex",
  "keyring",

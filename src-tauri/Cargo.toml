@@ -11,8 +11,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+axum = "0.7"
 base64.workspace = true
 fritz-api = { path = "../crates/fritz-api" }
+fritz-server = { path = "../crates/fritz-server" }
 fritz-store = { path = "../crates/fritz-store" }
 hex.workspace = true
 keyring = { version = "3", features = ["windows-native"] }

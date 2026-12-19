@@ -139,6 +139,75 @@ fn build_saved_config(app: &AppHandle) -> Result<FritzConfig, String> {
     })
 }
 
+/// Runs the axum JSON/SSE server inside the desktop app so it is not a separate
+/// process. Binds 127.0.0.1:8787, reuses the saved connection settings, and serves
+/// the built frontend from the embedded Tauri assets for browser access.
+fn spawn_embedded_server(app: AppHandle) {
+    let app_for_server = app.clone();
+    tokio::spawn(async move {
+        let config = match build_saved_config(&app_for_server) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("embedded server: could not load config: {e}");
+                return;
+            }
+        };
+        let app_data_dir = match app_for_server.path().app_data_dir() {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("embedded server: app data dir unavailable: {e}");
+                return;
+            }
+        };
+        let data_dir = app_data_dir.join("embedded-server");
+        let _ = std::fs::create_dir_all(&data_dir);
+
+        let state = fritz_server::build_state(config, data_dir, None);
+        fritz_server::spawn_pollers(Arc::clone(&state));
+
+        let router = fritz_server::build_router(Arc::clone(&state)).fallback(
+            move |uri: axum::http::Uri| {
+                let app = app_for_server.clone();
+                let path = uri.path().to_string();
+                async move { serve_frontend_asset(&app, &path) }
+            },
+        );
+
+        let listener = match tokio::net::TcpListener::bind("127.0.0.1:8787").await {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("embedded server: bind 127.0.0.1:8787 failed: {e}");
+                return;
+            }
+        };
+        if let Err(e) = axum::serve(listener, router).await {
+            eprintln!("embedded server: serve error: {e}");
+        }
+    });
+}
+
+fn serve_frontend_asset(app: &AppHandle, path: &str) -> axum::response::Response {
+    let resolver = app.asset_resolver();
+    let mut key = path.trim_start_matches('/').to_string();
+    if key.is_empty() {
+        key = "index.html".to_string();
+    }
+    let asset = resolver
+        .get(key.clone())
+        .or_else(|| resolver.get("index.html".to_string()));
+    match asset {
+        Some(a) => axum::response::Response::builder()
+            .status(200)
+            .header("content-type", a.mime_type)
+            .body(axum::body::Body::from(a.bytes))
+            .unwrap(),
+        None => axum::response::Response::builder()
+            .status(404)
+            .body(axum::body::Body::from("Not found"))
+            .unwrap(),
+    }
+}
+
 #[tauri::command]
 fn load_connection_settings(app: AppHandle) -> Result<LoadedSettings, String> {
     let store = settings_store(&app)?;
@@ -2168,6 +2237,7 @@ pub fn run() {
             spawn_callmonitor_listener(app.handle().clone(), callmonitor_status);
             app_monitor::start_etw_thread(Arc::clone(&app_monitor));
             spawn_app_monitor_poller(app.handle().clone(), throughput_store, app_monitor);
+            spawn_embedded_server(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

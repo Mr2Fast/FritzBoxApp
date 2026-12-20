@@ -15,6 +15,7 @@ export interface LoadedSettings {
   dialerMode: "uri" | "executable";
   dialerScheme: "tel" | "sip" | "callto";
   dialerExePath: string;
+  startAsAdmin: boolean;
   hasStoredPassword: boolean;
 }
 
@@ -68,6 +69,8 @@ export const useConnectionStore = defineStore("connection", {
     collectorTestResult: null as { ok: boolean; message: string } | null,
     autostartEnabled: false,
     autostartBusy: false,
+    startAsAdmin: false,
+    startAsAdminBusy: false,
     hasStoredPassword: false,
 
     loadingSettings: false,
@@ -102,6 +105,7 @@ export const useConnectionStore = defineStore("connection", {
             ? loaded.dialerScheme
             : "tel";
         this.dialerExePath = loaded.dialerExePath || "";
+        this.startAsAdmin = Boolean(loaded.startAsAdmin);
         this.hasStoredPassword = loaded.hasStoredPassword;
         try {
           this.autostartEnabled = await invoke<boolean>("get_autostart_enabled");
@@ -135,6 +139,7 @@ export const useConnectionStore = defineStore("connection", {
             dialerMode: this.dialerMode,
             dialerScheme: this.dialerScheme,
             dialerExePath: this.dialerExePath,
+            startAsAdmin: this.startAsAdmin,
           },
         });
         this.host = saved.host;
@@ -152,6 +157,7 @@ export const useConnectionStore = defineStore("connection", {
             ? saved.dialerScheme
             : "tel";
         this.dialerExePath = saved.dialerExePath || "";
+        this.startAsAdmin = Boolean(saved.startAsAdmin);
         this.hasStoredPassword = saved.hasStoredPassword;
         this.password = "";
         this.saveMessage = "Verbindungsdaten gespeichert (Passwort im Windows-Tresor).";
@@ -223,6 +229,23 @@ export const useConnectionStore = defineStore("connection", {
         this.errorMessage = String(err);
       } finally {
         this.autostartBusy = false;
+      }
+    },
+
+    async toggleStartAsAdmin(enabled: boolean) {
+      this.startAsAdminBusy = true;
+      this.errorMessage = null;
+      try {
+        this.startAsAdmin = await invoke<boolean>("set_start_as_admin", {
+          enabled,
+        });
+        this.saveMessage = this.startAsAdmin
+          ? "FritzBoxApp startet künftig standardmäßig als Administrator."
+          : "Standardmäßiger Administrator-Start deaktiviert.";
+      } catch (err) {
+        this.errorMessage = String(err);
+      } finally {
+        this.startAsAdminBusy = false;
       }
     },
 

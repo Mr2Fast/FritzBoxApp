@@ -325,7 +325,7 @@ const inspectedVolumePoint = computed(() => {
     </p>
 
     <template v-if="fritz.internet">
-      <div class="metrics-row">
+      <div class="metrics-row metrics-row-internet">
         <div class="metric-box">
           <div class="metric-label">Status</div>
           <div class="metric-value">
@@ -371,7 +371,7 @@ const inspectedVolumePoint = computed(() => {
               {{ copiedField === "ipv6" ? "Kopiert" : "Kopieren" }}
             </button>
           </div>
-          <div class="metric-value metric-value-mono tabular">
+          <div class="metric-value ip-value tabular">
             {{ fritz.internet.externalIpv6 || "Nicht zugewiesen" }}
           </div>
           <div v-if="fritz.internet.ipv6Prefix" class="metric-sub metric-sub-row tabular">

@@ -172,6 +172,39 @@ pub fn restart_elevated() -> Result<(), String> {
     }
 }
 
+pub fn is_elevated_autostart_enabled() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        win_impl::is_elevated_autostart_enabled()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+pub fn enable_elevated_autostart() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        win_impl::enable_elevated_autostart()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Erhöhter Autostart wird nur unter Windows unterstützt.".into())
+    }
+}
+
+pub fn disable_elevated_autostart() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        win_impl::disable_elevated_autostart()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(())
+    }
+}
+
 /// Runs one polling tick (called every ~2 seconds):
 /// - Collects active TCP/UDP connections per PID
 /// - Drains ETW per-PID download/upload bytes
@@ -471,13 +504,18 @@ mod win_impl {
         PROCESS_TRACE_MODE_REAL_TIME, WNODE_FLAG_TRACED_GUID,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+        GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
+        QueryFullProcessImageNameW, WaitForSingleObject, INFINITE,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, ShellExecuteW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
     const SESSION_NAME: &str = "FritzBoxAppNetMonitor";
+    const AUTOSTART_TASK_NAME: &str = "FritzBoxApp";
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     // Microsoft-Windows-Kernel-Network / TcpIp MOF Event GUID:
     // {9A280AC0-C8E0-11D1-84E2-00C04FB998A2}
@@ -556,6 +594,108 @@ mod win_impl {
             );
         }
         Ok(())
+    }
+
+    fn run_schtasks_direct(args: &[&str]) -> std::io::Result<std::process::Output> {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("schtasks.exe")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+    }
+
+    fn run_schtasks_elevated(params: &str) -> Result<(), String> {
+        let verb = to_wide_null("runas");
+        let file = to_wide_null("schtasks.exe");
+        let parameters = to_wide_null(params);
+        let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        sei.lpVerb = verb.as_ptr();
+        sei.lpFile = file.as_ptr();
+        sei.lpParameters = parameters.as_ptr();
+        sei.nShow = SW_HIDE as i32;
+
+        let ok = unsafe { ShellExecuteExW(&mut sei) };
+        if ok == 0 {
+            return Err(
+                "Aufgabenplanung konnte nicht mit Administratorrechten aktualisiert werden (UAC abgebrochen)."
+                    .into(),
+            );
+        }
+
+        if !sei.hProcess.is_null() {
+            let mut exit_code: u32 = 1;
+            unsafe {
+                WaitForSingleObject(sei.hProcess, INFINITE);
+                GetExitCodeProcess(sei.hProcess, &mut exit_code);
+                CloseHandle(sei.hProcess);
+            }
+            if exit_code != 0 {
+                return Err(format!(
+                    "Windows-Aufgabenplanung meldete Fehlercode {exit_code}."
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn is_elevated_autostart_enabled() -> bool {
+        run_schtasks_direct(&["/Query", "/TN", AUTOSTART_TASK_NAME])
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    }
+
+    pub fn enable_elevated_autostart() -> Result<(), String> {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Eigener Programmpfad konnte nicht ermittelt werden: {e}"))?;
+        let exe_str = exe.to_string_lossy();
+        let tr_value = format!("\"{exe_str}\"");
+
+        if is_elevated() {
+            let out = run_schtasks_direct(&[
+                "/Create",
+                "/TN",
+                AUTOSTART_TASK_NAME,
+                "/TR",
+                &tr_value,
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "HIGHEST",
+                "/F",
+            ])
+            .map_err(|e| format!("schtasks.exe konnte nicht gestartet werden: {e}"))?;
+            if out.status.success() {
+                return Ok(());
+            }
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!(
+                "Erhöhter Autostart konnte nicht eingerichtet werden: {}",
+                stderr.trim()
+            ));
+        }
+
+        let escaped_exe = exe_str.replace('"', "\\\"");
+        let params = format!(
+            "/Create /TN \"{AUTOSTART_TASK_NAME}\" /TR \"\\\"{escaped_exe}\\\"\" /SC ONLOGON /RL HIGHEST /F"
+        );
+        run_schtasks_elevated(&params)
+    }
+
+    pub fn disable_elevated_autostart() -> Result<(), String> {
+        if !is_elevated_autostart_enabled() {
+            return Ok(());
+        }
+
+        if let Ok(out) = run_schtasks_direct(&["/Delete", "/TN", AUTOSTART_TASK_NAME, "/F"]) {
+            if out.status.success() {
+                return Ok(());
+            }
+        }
+
+        let params = format!("/Delete /TN \"{AUTOSTART_TASK_NAME}\" /F");
+        run_schtasks_elevated(&params)
     }
 
     pub fn query_process_exe_path(pid: u32) -> Option<String> {

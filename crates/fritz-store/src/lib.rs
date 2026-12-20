@@ -67,6 +67,8 @@ pub struct ConnectionSettings {
     pub dialer_scheme: String,
     #[serde(default)]
     pub dialer_exe_path: String,
+    #[serde(default)]
+    pub start_as_admin: bool,
 }
 
 impl Default for ConnectionSettings {
@@ -84,6 +86,7 @@ impl Default for ConnectionSettings {
             dialer_mode: default_dialer_mode(),
             dialer_scheme: default_dialer_scheme(),
             dialer_exe_path: String::new(),
+            start_as_admin: false,
         }
     }
 }

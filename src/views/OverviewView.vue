@@ -332,7 +332,7 @@ function formatWatts(val: number | null): string {
           <div>
             <dt>Externe IPv4</dt>
             <dd class="overview-copy-val">
-              <span>{{ fritz.internet.externalIp || "Nicht zugewiesen" }}</span>
+              <span class="ip-value">{{ fritz.internet.externalIp || "Nicht zugewiesen" }}</span>
               <button
                 v-if="fritz.internet.externalIp"
                 type="button"
@@ -346,7 +346,7 @@ function formatWatts(val: number | null): string {
           <div>
             <dt>Externe IPv6</dt>
             <dd class="overview-copy-val">
-              <span class="metric-value-mono">{{ fritz.internet.externalIpv6 || "Nicht zugewiesen" }}</span>
+              <span class="ip-value">{{ fritz.internet.externalIpv6 || "Nicht zugewiesen" }}</span>
               <button
                 v-if="fritz.internet.externalIpv6"
                 type="button"
@@ -359,7 +359,7 @@ function formatWatts(val: number | null): string {
           </div>
           <div v-if="fritz.internet.ipv6Prefix">
             <dt>IPv6-Präfix</dt>
-            <dd class="metric-value-mono">{{ fritz.internet.ipv6Prefix }}</dd>
+            <dd class="ip-value">{{ fritz.internet.ipv6Prefix }}</dd>
           </div>
           <div>
             <dt>Leitungskapazität</dt>

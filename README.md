@@ -2,8 +2,6 @@
 
 FritzBoxApp is a Windows desktop application built with Tauri 2, Rust, and Vue 3 for monitoring and managing a FRITZ!Box on your local network.
 
-This repository is a standalone clone of [Syntafin's original FritzBoxApp project](https://github.com/syntafin/FritzBoxApp). It is not a GitHub fork. The original project and its creator are credited below; changes described here are maintained in this repository.
-
 ## Credit and origin
 
 The original application was created by [Syntafin](https://github.com/syntafin). This clone builds on that project's application structure and features. Please refer to the [original repository](https://github.com/syntafin/FritzBoxApp) for its history and upstream changes.

@@ -74,6 +74,7 @@ pub struct LoadedSettings {
     pub dialer_mode: String,
     pub dialer_scheme: String,
     pub dialer_exe_path: String,
+    pub start_as_admin: bool,
     pub has_stored_password: bool,
 }
 
@@ -101,6 +102,8 @@ pub struct SettingsPayload {
     pub dialer_scheme: String,
     #[serde(default)]
     pub dialer_exe_path: String,
+    #[serde(default)]
+    pub start_as_admin: bool,
 }
 
 fn default_true() -> bool {
@@ -229,6 +232,7 @@ fn load_connection_settings(app: AppHandle) -> Result<LoadedSettings, String> {
         dialer_mode: settings.dialer_mode,
         dialer_scheme: settings.dialer_scheme,
         dialer_exe_path: settings.dialer_exe_path,
+        start_as_admin: settings.start_as_admin,
         has_stored_password,
     })
 }
@@ -268,6 +272,7 @@ fn save_connection_settings(
     settings.dialer_mode = dialer_mode;
     settings.dialer_scheme = dialer_scheme;
     settings.dialer_exe_path = payload.dialer_exe_path.trim().to_string();
+    settings.start_as_admin = payload.start_as_admin;
 
     store
         .save(&settings)
@@ -296,6 +301,7 @@ fn save_connection_settings(
         dialer_mode: settings.dialer_mode,
         dialer_scheme: settings.dialer_scheme,
         dialer_exe_path: settings.dialer_exe_path,
+        start_as_admin: settings.start_as_admin,
         has_stored_password,
     })
 }
@@ -1569,6 +1575,9 @@ async fn restart_router(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    if app_monitor::is_elevated_autostart_enabled() {
+        return Ok(true);
+    }
     app.autolaunch()
         .is_enabled()
         .map_err(|e| format!("Could not read auto-start status: {e}"))
@@ -1584,19 +1593,69 @@ fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> 
         );
     }
 
+    let start_as_admin = settings_store(&app)
+        .and_then(|s| s.load().map_err(|e| e.to_string()))
+        .map(|cfg| cfg.start_as_admin)
+        .unwrap_or(false);
+
     let manager = app.autolaunch();
     if enabled {
-        manager
-            .enable()
-            .map_err(|e| format!("Could not enable auto-start: {e}"))?;
+        if start_as_admin && cfg!(target_os = "windows") {
+            match app_monitor::enable_elevated_autostart() {
+                Ok(()) => {
+                    let _ = manager.disable();
+                    return Ok(true);
+                }
+                Err(_) => {
+                    manager
+                        .enable()
+                        .map_err(|e| format!("Could not enable auto-start: {e}"))?;
+                }
+            }
+        } else {
+            let _ = app_monitor::disable_elevated_autostart();
+            manager
+                .enable()
+                .map_err(|e| format!("Could not enable auto-start: {e}"))?;
+        }
     } else {
-        manager
-            .disable()
-            .map_err(|e| format!("Could not disable auto-start: {e}"))?;
+        let _ = manager.disable();
+        app_monitor::disable_elevated_autostart()?;
     }
-    manager
-        .is_enabled()
-        .map_err(|e| format!("Could not check auto-start status: {e}"))
+
+    Ok(app_monitor::is_elevated_autostart_enabled()
+        || manager.is_enabled().unwrap_or(false))
+}
+
+#[tauri::command]
+fn set_start_as_admin(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let store = settings_store(&app)?;
+    let mut settings = store
+        .load()
+        .map_err(|e| format!("Could not load settings: {e}"))?;
+    settings.start_as_admin = enabled;
+    store
+        .save(&settings)
+        .map_err(|e| format!("Could not save settings: {e}"))?;
+
+    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    {
+        let manager = app.autolaunch();
+        let has_normal = manager.is_enabled().unwrap_or(false);
+        let has_elevated = app_monitor::is_elevated_autostart_enabled();
+        if has_normal || has_elevated {
+            if enabled {
+                if app_monitor::enable_elevated_autostart().is_ok() {
+                    let _ = manager.disable();
+                }
+            } else {
+                let _ = app_monitor::disable_elevated_autostart();
+                let _ = manager.enable();
+            }
+        }
+    }
+
+    Ok(enabled)
 }
 
 #[tauri::command]
@@ -2198,8 +2257,30 @@ fn spawn_app_monitor_poller(
         });
 }
 
+#[cfg(target_os = "windows")]
+fn maybe_auto_elevate_at_startup() {
+    if app_monitor::is_process_elevated() {
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(appdata).join("de.fritzbox.app");
+    let store = SettingsStore::new(&dir);
+    let should_elevate = store
+        .load()
+        .map(|cfg| cfg.start_as_admin)
+        .unwrap_or(false);
+    if should_elevate && app_monitor::restart_elevated().is_ok() {
+        std::process::exit(0);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    maybe_auto_elevate_at_startup();
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -2299,6 +2380,7 @@ pub fn run() {
             restart_router,
             get_autostart_enabled,
             set_autostart_enabled,
+            set_start_as_admin,
             get_device_log,
             get_router_restart_schedule,
             save_router_restart_schedule,

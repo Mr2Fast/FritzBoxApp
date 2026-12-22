@@ -105,6 +105,8 @@ pub struct ConnectionSettings {
     pub dialer_exe_path: String,
     #[serde(default)]
     pub router_restart_schedule: RouterRestartSchedule,
+    #[serde(default)]
+    pub start_as_admin: bool,
 }
 
 impl Default for ConnectionSettings {
@@ -123,6 +125,7 @@ impl Default for ConnectionSettings {
             dialer_scheme: default_dialer_scheme(),
             dialer_exe_path: String::new(),
             router_restart_schedule: RouterRestartSchedule::default(),
+            start_as_admin: false,
         }
     }
 }

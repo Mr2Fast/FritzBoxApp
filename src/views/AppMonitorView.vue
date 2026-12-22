@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useAppMonitorStore } from "../stores/appMonitor";
+import { useConnectionStore } from "../stores/connection";
 import type { HistoryRange } from "../stores/fritz";
 import { formatByteRate, formatTotalBytes } from "../utils/format";
 
@@ -8,6 +9,7 @@ type TabKey = "usage" | "changes" | "apps";
 type SortKey = "total" | "down" | "up" | "live" | "connections" | "name";
 
 const monitor = useAppMonitorStore();
+const connection = useConnectionStore();
 
 const activeTab = ref<TabKey>("usage");
 const searchQuery = ref("");
@@ -247,6 +249,18 @@ const filteredFingerprints = computed(() => {
         </p>
       </div>
       <div class="actions">
+        <label
+          v-if="monitor.snapshot && monitor.snapshot.supported"
+          class="checkbox-row compact-toggle"
+        >
+          <input
+            type="checkbox"
+            :checked="connection.startAsAdmin"
+            :disabled="connection.startAsAdminBusy"
+            @change="connection.toggleStartAsAdmin(($event.target as HTMLInputElement).checked)"
+          />
+          <span>Standardmäßig als Admin starten</span>
+        </label>
         <button
           v-if="monitor.snapshot && monitor.snapshot.supported && !monitor.snapshot.isElevated"
           type="button"

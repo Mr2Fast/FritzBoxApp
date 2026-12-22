@@ -369,7 +369,7 @@ const inspectedVolumePoint = computed(() => {
     </p>
 
     <template v-if="fritz.internet">
-      <div class="metrics-row">
+      <div class="metrics-row metrics-row-internet">
         <div class="metric-box">
           <div class="metric-label">Status</div>
           <div class="metric-value">

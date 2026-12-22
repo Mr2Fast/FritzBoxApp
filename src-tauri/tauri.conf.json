@@ -13,10 +13,11 @@
     "windows": [
       {
         "title": "FritzBoxApp",
-        "width": 1060,
-        "height": 740,
-        "minWidth": 760,
-        "minHeight": 560,
+        "width": 1320,
+        "height": 860,
+        "minWidth": 900,
+        "minHeight": 620,
+        "center": true,
         "resizable": true
       }
     ],
@@ -40,7 +41,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk5NjhCNzhBMzMxNTJBNTMKUldSVEtoVXppcmRvbWFkWVF0aDdKdVhGTG9Od0E3bTJScERkL0pQc0ZDd0xuT01DTzdKa25wS0IK",
       "endpoints": [
-        "https://github.com/Mr2Fast/FritzBoxApp-standalone/releases/latest/download/latest.json"
+        "https://github.com/Mr2Fast/FritzBoxApp/releases/latest/download/latest.json"
       ]
     }
   }

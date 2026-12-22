@@ -101,6 +101,19 @@ const store = useConnectionStore();
           <span>Start FritzBoxApp automatically with Windows</span>
         </label>
 
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            :checked="store.startAsAdmin"
+            :disabled="store.startAsAdminBusy"
+            @change="store.toggleStartAsAdmin(($event.target as HTMLInputElement).checked)"
+          />
+          <span>
+            Standardmäßig als Administrator starten (für volle ETW-Byte-Messung pro Anwendung;
+            beim Windows-Autostart ohne UAC-Abfrage über die Aufgabenplanung)
+          </span>
+        </label>
+
         <div class="actions">
           <button
             type="submit"
